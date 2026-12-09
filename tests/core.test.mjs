@@ -1,0 +1,85 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildComposeInstruction, normaliseCompose, buildImagePrompt } from '../netlify/functions/lib/prompts.mjs';
+import { telegram, facebook, instagram } from '../netlify/functions/lib/publishers.mjs';
+import { parseDataUrl } from '../netlify/functions/lib/common.mjs';
+
+const brand = { name: 'ITCB', description: 'עמותת הבודקים', audience: ['אנשי מקצוע'], tone: 'מקצועי', style: 'טכנולוגי', colors: ['#112233'] };
+const brief = { goal: 'מבצע', description: 'הנחה על קורס', price: '1,990 ₪', cta: 'להירשם' };
+
+test('compose instruction contains brand, brief facts and JSON contract', () => {
+  const s = buildComposeInstruction(brand, brief);
+  assert.match(s, /ITCB/);
+  assert.match(s, /מחיר: 1,990 ₪/);
+  assert.match(s, /"imagePrompt"/);
+  assert.doesNotMatch(s, /תאריך:/); // empty facts are omitted
+});
+
+test('normaliseCompose handles fenced JSON and strips # from hashtags', () => {
+  const raw = '```json\n{"headline":"כותרת","imagePrompt":"p","captions":{"facebook":"f"},"hashtags":["#בדיקות","QA"]}\n```';
+  const r = normaliseCompose(raw);
+  assert.equal(r.headline, 'כותרת');
+  assert.equal(r.captions.facebook, 'f');
+  assert.equal(r.captions.instagram, '');
+  assert.deepEqual(r.hashtags, ['בדיקות', 'QA']);
+});
+
+test('image prompt: create vs edit', () => {
+  assert.match(buildImagePrompt({ imagePrompt: 'X', aspectRatio: '4:5', hasLogo: true }), /Aspect ratio 4:5[\s\S]*/);
+  assert.match(buildImagePrompt({ imagePrompt: 'X', aspectRatio: '1:1', hasLogo: true }), /logo/);
+  assert.match(buildImagePrompt({ instruction: 'smaller logo' }), /^Edit the attached/);
+});
+
+test('parseDataUrl', () => {
+  assert.deepEqual(parseDataUrl('data:image/png;base64,QUJD'), { mimeType: 'image/png', data: 'QUJD' });
+  assert.equal(parseDataUrl('nope'), null);
+});
+
+const image = { mimeType: 'image/png', buffer: Buffer.from('png') };
+const mockFetch = (responses) => {
+  const calls = [];
+  const fn = async (url, opts) => { calls.push({ url, opts }); return { status: 200, json: async () => responses.shift() }; };
+  fn.calls = calls;
+  return fn;
+};
+
+test('telegram: short caption goes with photo', async () => {
+  const f = mockFetch([{ ok: true, result: { message_id: 7 } }]);
+  const r = await telegram({ caption: 'hi', image, target: '@ch', cfg: { telegramToken: 'T' }, fetchFn: f });
+  assert.equal(r.externalId, '7');
+  assert.equal(f.calls.length, 1);
+  assert.match(f.calls[0].url, /botT\/sendPhoto$/);
+});
+
+test('telegram: long caption is sent as a follow-up message', async () => {
+  const f = mockFetch([{ ok: true, result: { message_id: 9 } }, { ok: true, result: {} }]);
+  await telegram({ caption: 'א'.repeat(1500), image, target: '@ch', cfg: { telegramToken: 'T' }, fetchFn: f });
+  assert.equal(f.calls.length, 2);
+  assert.match(f.calls[1].url, /sendMessage$/);
+  assert.equal(JSON.parse(f.calls[1].opts.body).reply_to_message_id, 9);
+});
+
+test('telegram: API error surfaces in Hebrew', async () => {
+  const f = mockFetch([{ ok: false, description: 'chat not found' }]);
+  await assert.rejects(telegram({ caption: 'x', image, target: '@x', cfg: { telegramToken: 'T' }, fetchFn: f }), /טלגרם: chat not found/);
+});
+
+test('facebook: posts photo to page', async () => {
+  const f = mockFetch([{ id: '1', post_id: '123_456' }]);
+  const r = await facebook({ caption: 'x', image, cfg: { fbPageId: '123', fbPageToken: 'tok', fbVersion: 'v21.0' }, fetchFn: f });
+  assert.equal(r.externalId, '123_456');
+  assert.match(f.calls[0].url, /graph\.facebook\.com\/v21\.0\/123\/photos/);
+});
+
+test('facebook: missing config fails fast', async () => {
+  await assert.rejects(facebook({ caption: 'x', image, cfg: {} }), /לא מוגדר/);
+});
+
+test('instagram: container then publish', async () => {
+  const f = mockFetch([{ id: 'c1' }, { id: 'm1' }]);
+  const r = await instagram({ caption: 'x', publicUrl: 'https://s/a.png', cfg: { igUserId: '9', fbPageToken: 't', fbVersion: 'v21.0' }, fetchFn: f });
+  assert.equal(r.externalId, 'm1');
+  assert.match(f.calls[0].url, /\/9\/media$/);
+  assert.match(f.calls[1].url, /\/9\/media_publish$/);
+  assert.equal(new URLSearchParams(f.calls[1].opts.body).get('creation_id'), 'c1');
+});
