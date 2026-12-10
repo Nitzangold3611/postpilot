@@ -13,7 +13,8 @@ const store = {
 };
 
 // Session state (images are too big for localStorage)
-const session = { compose: null, images: {}, format: '1:1', results: {}, health: null };
+// images = what the user sees/publishes (with logo stamped); raw = the model output without the logo.
+const session = { compose: null, images: {}, raw: {}, format: '1:1', results: {}, health: null };
 
 // ---------- helpers ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -49,7 +50,7 @@ async function health() {
 }
 
 // Resize an image file to a PNG data URL (keeps logo transparency).
-function fileToDataUrl(file, max = 768) {
+function fileToDataUrl(file, max = 768, type = 'image/png') {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -58,7 +59,7 @@ function fileToDataUrl(file, max = 768) {
       c.width = Math.round(img.width * scale);
       c.height = Math.round(img.height * scale);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      resolve(c.toDataURL('image/png'));
+      resolve(c.toDataURL(type, 0.85));
       URL.revokeObjectURL(img.src);
     };
     img.onerror = () => reject(new Error('לא הצלחתי לקרוא את התמונה'));
@@ -140,11 +141,14 @@ const BRIEF_STEPS = [
     options: [
       { v: 'מבצע', sub: 'הנחה או הטבה' }, { v: 'אירוע', sub: 'כנס, מפגש, סדנה' }, { v: 'השקה', sub: 'מוצר או שירות חדש' },
       { v: 'טיפ מקצועי', sub: 'ערך לקהל' }, { v: 'גיוס', sub: 'נרשמים, חברים, עובדים' }, { v: 'חג או ברכה', sub: 'פוסט עונתי' },
+      { v: 'היכרות עם העסק', sub: 'מי אנחנו ומה אנחנו עושים' }, { v: 'עדכון או חדשה', sub: 'הודעה, אתר חדש, שינוי' },
     ] },
   { key: 'description', q: 'ספר בקצרה על מה הפוסט', hint: 'כתוב כמו שהיית מסביר לחבר. ה-AI ידאג לניסוח.', type: 'textarea', required: true, placeholder: 'למשל: מבצע חנוכה על קורס ISTQB – 20% הנחה לנרשמים עד סוף החודש' },
   { key: 'facts', q: 'יש פרטים קבועים שחייבים להופיע?', hint: 'הם יופיעו בדיוק כפי שכתבת. השאר ריק אם לא רלוונטי.', type: 'facts' },
-  { key: 'cta', q: 'מה הקורא צריך לעשות?', type: 'chips', required: true, custom: true,
-    options: ['להירשם', 'להתקשר', 'להיכנס לאתר', 'להגיע', 'לשתף', 'לשלוח הודעה'] },
+  { key: 'attachments', q: 'רוצה להוסיף תמונות לעיצוב?', type: 'files',
+    hint: 'לא חובה. תמונת מוצר, צילום של הצוות או המקום – או פוסטר שאהבת כהשראה לסגנון. עד 3 תמונות.' },
+  { key: 'cta', q: 'מה הקורא צריך לעשות?', hint: 'בחר את מה שמתאים לעסק, או כתוב משלך.', type: 'chips', required: true, custom: true,
+    options: ['לקבוע פגישת ייעוץ', 'להשאיר פרטים', 'להתקשר', 'להיכנס לאתר', 'להירשם', 'להגיע', 'לשלוח הודעה', 'לשתף'] },
   { key: 'headline', q: 'איזו כותרת תופיע על הפוסטר?', hint: 'השאר ריק וה-AI יציע כותרת.', type: 'text', placeholder: 'למשל: חנוכה של הסמכות' },
   { key: 'networks', q: 'לאילו רשתות?', hint: 'רשתות שלא חוברו יקבלו טקסט מוכן להעתקה.', type: 'networks', required: true },
   { key: 'when', q: 'מתי לפרסם?', type: 'chips', required: true,
@@ -283,6 +287,34 @@ async function renderInput(s, data, el) {
       el.querySelectorAll('input').forEach((inp) => (inp.oninput = (e) => { f[e.target.dataset.k] = e.target.value.trim(); }));
       break;
     }
+    case 'files': {
+      const files = (data[s.key] = Array.isArray(val) ? val : []);
+      el.innerHTML = `
+        <div class="attach-list">${files.map((f, n) => `
+          <div class="attach">
+            <img src="${f.data}" alt="תמונה מצורפת ${n + 1}">
+            <div class="attach-fields">
+              <select data-role="${n}" aria-label="תפקיד התמונה">
+                <option value="include" ${f.role !== 'style' ? 'selected' : ''}>לשלב בפוסטר</option>
+                <option value="style" ${f.role === 'style' ? 'selected' : ''}>השראה לסגנון בלבד</option>
+              </select>
+              <input type="text" data-note="${n}" value="${esc(f.note)}" placeholder="הערה (לא חובה), למשל: צילום של הצוות">
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" data-remove="${n}" aria-label="הסר תמונה">✕</button>
+          </div>`).join('')}</div>
+        ${files.length < 3 ? `<label class="dropzone small-drop"><b>+ הוספת תמונה</b><span class="muted small">JPG או PNG</span><input type="file" accept="image/*" multiple hidden></label>` : ''}`;
+      el.querySelector('input[type=file]')?.addEventListener('change', async (e) => {
+        for (const f of [...e.target.files].slice(0, 3 - files.length)) {
+          try { files.push({ data: await fileToDataUrl(f, 1024, 'image/jpeg'), role: 'include', note: '' }); }
+          catch (err) { toast(err.message, true); }
+        }
+        renderInput(s, data, el);
+      });
+      el.querySelectorAll('[data-role]').forEach((x) => (x.onchange = () => { files[+x.dataset.role].role = x.value; }));
+      el.querySelectorAll('[data-note]').forEach((x) => (x.oninput = () => { files[+x.dataset.note].note = x.value.trim(); }));
+      el.querySelectorAll('[data-remove]').forEach((x) => (x.onclick = () => { files.splice(+x.dataset.remove, 1); renderInput(s, data, el); }));
+      break;
+    }
     case 'networks': {
       const h = await health();
       const selected = new Set(val || ['facebook', 'instagram', 'telegram', 'groups']);
@@ -370,6 +402,7 @@ function viewReview() {
           ${facts ? `<dt>פרטים</dt><dd>${esc(facts)}</dd>` : ''}
           <dt>קריאה לפעולה</dt><dd>${esc(brief.cta)}</dd>
           <dt>כותרת</dt><dd>${esc(brief.headline || 'ה-AI יציע')}</dd>
+          ${brief.attachments?.length ? `<dt>תמונות</dt><dd>${brief.attachments.map((a) => `<img src="${a.data}" alt="" style="width:48px;height:48px;object-fit:cover;border-radius:6px;margin-inline-end:4px">`).join('')}</dd>` : ''}
           <dt>רשתות</dt><dd>${(brief.networks || []).map((n) => NETWORKS[n]?.label).join(', ')}</dd>
         </dl>
         <div class="row spread">
@@ -380,7 +413,7 @@ function viewReview() {
     </section>`;
   document.getElementById('edit').onclick = () => store.set('briefDraft', { ...brief, __step: 0 });
   document.getElementById('go').onclick = () => {
-    session.compose = null; session.images = {}; session.results = {}; session.format = '1:1';
+    session.compose = null; session.images = {}; session.raw = {}; session.results = {}; session.format = '1:1'; session.thumb = '';
     location.hash = '#/studio';
   };
 }
@@ -393,7 +426,8 @@ async function viewStudio() {
   if (!session.compose) {
     $app.innerHTML = `<div class="card loading"><div class="spinner"></div><b>כותב את הטקסטים ובונה פרומפט עיצובי…</b><span class="small">Gemini עובד על זה</span></div>`;
     try {
-      session.compose = await api('/api/compose', { brand, brief: { ...brief, ...(brief.facts || {}) } });
+      const attachments = (brief.attachments || []).map(({ role, note }) => ({ role, note })); // text model gets roles only
+      session.compose = await api('/api/compose', { brand, brief: { ...brief, ...(brief.facts || {}), attachments } });
       session.postId = uid();
       savePost();
     } catch (e) {
@@ -415,6 +449,7 @@ function drawStudio() {
   const capNet = session.capNet && nets.includes(session.capNet) ? session.capNet : nets[0] || 'facebook';
   session.capNet = capNet;
   const img = session.images[session.format];
+  const ls = logoSettings();
 
   $app.innerHTML = `
     <div class="row spread" style="margin-bottom:1rem">
@@ -434,6 +469,25 @@ function drawStudio() {
           <input type="text" id="refine" placeholder='תיקון בשיחה, למשל: "הלוגו גדול מדי, רקע בהיר יותר"' style="flex:1" ${!img || img === 'loading' ? 'disabled' : ''}>
           <button class="btn" id="refineBtn" ${!img || img === 'loading' ? 'disabled' : ''}>תקן</button>
         </div>
+        <div class="logo-controls">
+          <span>לוגו:</span>
+          <select id="logoMode" aria-label="אופן שילוב הלוגו">
+            <option value="overlay" ${ls.mode === 'overlay' ? 'selected' : ''}>קובץ מקורי (מדויק)</option>
+            <option value="ai" ${ls.mode === 'ai' ? 'selected' : ''}>משולב בעיצוב (AI)</option>
+          </select>
+          ${ls.mode === 'overlay' ? `
+          <select id="logoPos" aria-label="מיקום הלוגו">
+            ${[['top-center', 'למעלה במרכז'], ['top-right', 'למעלה מימין'], ['top-left', 'למעלה משמאל'], ['bottom-center', 'למטה במרכז']]
+              .map(([v, l]) => `<option value="${v}" ${ls.pos === v ? 'selected' : ''}>${l}</option>`).join('')}
+          </select>
+          <select id="logoSize" aria-label="גודל הלוגו">
+            ${[['small', 'קטן'], ['medium', 'בינוני'], ['large', 'גדול']]
+              .map(([v, l]) => `<option value="${v}" ${ls.size === v ? 'selected' : ''}>${l}</option>`).join('')}
+          </select>` : ''}
+        </div>
+        <p class="muted small" style="margin:0">${ls.mode === 'overlay'
+          ? 'הלוגו המקורי מודבק על הפוסטר, זהה בכל פוסט. שינוי מיקום קבוע עובד הכי טוב עם "גרסה חדשה".'
+          : 'Nano Banana משלב את הלוגו בעיצוב – יפה יותר, אבל הלוגו עלול להשתנות מעט. לחץ "גרסה חדשה" כדי להחיל.'}</p>
         <div class="row">
           <button class="btn btn-sm" id="regen" ${img === 'loading' ? 'disabled' : ''}>🔄 גרסה חדשה</button>
           ${img && img !== 'loading' ? `<a class="btn btn-sm" download="postpilot-${session.format.replace(':', 'x')}.png" href="${img}">⬇ הורדה</a>` : ''}
@@ -472,6 +526,9 @@ function drawStudio() {
   document.getElementById('caption').oninput = (e) => { c.captions[capNet] = e.target.value; savePost(); };
   document.getElementById('gen')?.addEventListener('click', () => generateImage(session.format));
   document.getElementById('regen').onclick = () => generateImage(session.format);
+  document.getElementById('logoMode').onchange = (e) => updateLogoSettings({ logoMode: e.target.value });
+  document.getElementById('logoPos')?.addEventListener('change', (e) => updateLogoSettings({ logoPos: e.target.value }));
+  document.getElementById('logoSize')?.addEventListener('change', (e) => updateLogoSettings({ logoSize: e.target.value }));
   const refine = () => {
     const v = document.getElementById('refine').value.trim();
     if (v) generateImage(session.format, v);
@@ -494,23 +551,99 @@ const captionFor = (n) => {
   return n === 'groups' ? base : `${base}\n\n${tags}`;
 };
 
+// ---------- logo stamping ----------
+const loadImg = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+const LOGO_SIZES = { small: 0.16, medium: 0.22, large: 0.3 };
+const logoSettings = () => {
+  const b = store.get('brand', {});
+  return { mode: b.logoMode || 'overlay', pos: b.logoPos || 'top-center', size: b.logoSize || 'medium' };
+};
+
+const avgLuma = (ctx, x, y, w, h, alphaOnly = false) => {
+  const d = ctx.getImageData(Math.max(0, x), Math.max(0, y), Math.max(1, w), Math.max(1, h)).data;
+  let sum = 0, n = 0;
+  for (let i = 0; i < d.length; i += 16) { // sample every 4th pixel
+    if (alphaOnly && d[i + 3] < 128) continue;
+    sum += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255; n++;
+  }
+  return n ? sum / n : 0.5;
+};
+
+/** Draws the original logo file onto the poster. Adds a soft badge when logo and background are too similar. */
+async function stampLogo(posterUrl, logoUrl, { pos, size }) {
+  const [poster, logo] = await Promise.all([loadImg(posterUrl), loadImg(logoUrl)]);
+  const W = poster.width, H = poster.height;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(poster, 0, 0);
+
+  let lw = W * (LOGO_SIZES[size] || LOGO_SIZES.medium);
+  let lh = lw * (logo.height / logo.width);
+  if (lh > H * 0.2) { lh = H * 0.2; lw = lh * (logo.width / logo.height); }
+  const m = W * 0.06;
+  const x = pos === 'top-right' ? W - m - lw : pos === 'top-left' ? m : (W - lw) / 2;
+  const y = pos === 'bottom-center' ? H - m - lh : m;
+
+  // Contrast check: logo's own brightness vs. the area behind it.
+  const lc = document.createElement('canvas'); lc.width = 64; lc.height = 64;
+  const lctx = lc.getContext('2d'); lctx.drawImage(logo, 0, 0, 64, 64);
+  const logoL = avgLuma(lctx, 0, 0, 64, 64, true);
+  const bgL = avgLuma(ctx, Math.round(x), Math.round(y), Math.round(lw), Math.round(lh));
+  if (Math.abs(logoL - bgL) < 0.35) {
+    const p = lw * 0.12;
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    ctx.fillStyle = logoL < 0.5 ? '#ffffff' : '#111111';
+    ctx.beginPath();
+    ctx.roundRect(x - p, y - p, lw + 2 * p, lh + 2 * p, p);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.drawImage(logo, x, y, lw, lh);
+  return c.toDataURL('image/png');
+}
+
+async function finishImage(format) {
+  const raw = session.raw[format];
+  if (!raw) return;
+  const brand = store.get('brand');
+  const ls = logoSettings();
+  session.images[format] = ls.mode === 'overlay' && brand.logo ? await stampLogo(raw, brand.logo, ls) : raw;
+}
+
 async function generateImage(format, instruction) {
   const brand = store.get('brand');
-  const prev = session.images[format];
+  const brief = store.get('brief', {});
+  const ls = logoSettings();
+  const prevShown = session.images[format];
+  const prevRaw = session.raw[format];
   session.images[format] = 'loading';
   if (location.hash === '#/studio') drawStudio();
   try {
     const body = instruction
-      ? { aspectRatio: format, baseImage: prev, instruction }
-      : { aspectRatio: format, imagePrompt: session.compose.imagePrompt, logo: brand.logo };
+      ? { aspectRatio: format, baseImage: prevRaw, instruction, logoMode: ls.mode }
+      : {
+          aspectRatio: format, imagePrompt: session.compose.imagePrompt,
+          logo: brand.logo, logoMode: ls.mode, logoPos: ls.pos,
+          attachments: (brief.attachments || []).map(({ data, role, note }) => ({ data, role, note })),
+        };
     const r = await api('/api/generate-image', body);
-    session.images[format] = r.image;
-    if (format === '1:1' || !session.thumb) { session.thumb = await thumbOf(r.image); savePost(); }
+    session.raw[format] = r.image;
+    await finishImage(format);
+    if (format === '1:1' || !session.thumb) { session.thumb = await thumbOf(session.images[format]); savePost(); }
   } catch (e) {
-    session.images[format] = prev && prev !== 'loading' ? prev : null;
+    session.images[format] = prevShown && prevShown !== 'loading' ? prevShown : null;
     toast(e.message, true);
   }
   if (location.hash === '#/studio') drawStudio();
+}
+
+async function updateLogoSettings(patch) {
+  const brand = store.get('brand');
+  store.set('brand', { ...brand, ...patch });
+  // Position/size re-stamp instantly; a mode change applies on the next generation.
+  if (!('logoMode' in patch)) for (const f of Object.keys(session.raw)) await finishImage(f);
+  drawStudio();
 }
 
 async function publishAll() {

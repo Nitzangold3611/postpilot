@@ -76,6 +76,14 @@ label.field > span { display: block; font-weight: 500; font-size: .9rem; margin-
 .dropzone:hover { border-color: var(--brand); }
 .dropzone img { max-height: 140px; max-width: 100%; object-fit: contain; }
 
+.attach-list { display: grid; gap: .6rem; margin-bottom: .75rem; }
+.attach { display: flex; gap: .75rem; align-items: center; padding: .6rem; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.attach img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; flex-shrink: 0; }
+.attach-fields { flex: 1; display: grid; gap: .4rem; }
+.attach-fields select, .attach-fields input { padding: .45rem .6rem; font-size: .9rem; }
+.small-drop { padding: 1.1rem; }
+.logo-controls { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; font-size: .9rem; }
+.logo-controls select { width: auto; padding: .35rem .5rem; font-size: .85rem; }
 .swatches { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; }
 .swatch { display: flex; flex-direction: column; align-items: center; gap: .25rem; font-size: .75rem; color: var(--muted); }
 .swatch input[type=color] { width: 56px; height: 56px; border: 1px solid var(--line); border-radius: 12px; padding: 3px; background: #fff; cursor: pointer; }

@@ -33,11 +33,15 @@ export const buildComposeInstruction = (brand = {}, brief = {}) => {
 ${facts ? `פרטים קבועים (חובה להופיע כפי שהם):\n${facts}` : ''}
 קריאה לפעולה: ${brief.cta || ''}
 כותרת שהמשתמש ביקש: ${brief.headline || '(תציע אתה)'}
+${describeAttachments(brief.attachments)}
 
 ## כללים
 - אל תמציא מחירים, תאריכים או הבטחות שלא מופיעים בבריף.
+- אל תמציא שירותים, תחומי התמחות, מוצרים, מחזורים או קורסים שלא מופיעים בתיאור המותג או בבריף.
+- כתוב בכתיב מלא תקני (למשל "הירשמו" ולא "הרשמו", "צרו קשר"), ובדוק איות ופיסוק לפני שאתה מחזיר.
+- שם המותג כבר מופיע בלוגו. אל תכתוב אותו שוב ככותרת או כטקסט על הפוסטר, אלא אם הבריף מבקש זאת במפורש. בטקסטים לרשתות מותר להזכיר אותו.
 - כותרת הפוסטר: עד 6 מילים בעברית, קצרה וחזקה.
-- imagePrompt באנגלית, מפורט: קומפוזיציה, תאורה, צבעי המותג, סגנון, איפה למקם את הלוגו (שמצורף כתמונה) ואיזה טקסט עברי בדיוק לכתוב על הפוסטר (כותרת + עד שורת משנה אחת). ציין שהטקסט העברי חייב להיות מדויק ומיושר לימין.
+- imagePrompt באנגלית, מפורט: קומפוזיציה, תאורה, צבעי המותג, סגנון, ואיזה טקסט עברי בדיוק לכתוב על הפוסטר (כותרת + עד שורת משנה אחת). ציין שהטקסט העברי חייב להיות מדויק ומיושר לימין. אל תתאר את הלוגו – הוא מטופל בנפרד. אם יש תמונות מצורפות, התייחס אליהן לפי המספר שלהן (attached image 1, 2...) ולפי התפקיד שלהן.
 - captions לכל רשת:
   facebook: 2-4 פסקאות קצרות, אמוג'י במידה.
   instagram: פתיח חזק, שורות קצרות, בלי לינקים.
@@ -82,13 +86,42 @@ export const normaliseCompose = (raw) => {
 
 export const ASPECT_RATIOS = ['1:1', '4:5', '9:16', '16:9', '3:4', '4:3'];
 
-export const buildImagePrompt = ({ imagePrompt, aspectRatio, hasLogo, instruction }) => {
+export const ATTACHMENT_ROLES = { include: 'לשלב בפוסטר', style: 'השראה לסגנון בלבד' };
+export const MAX_ATTACHMENTS = 3;
+
+function describeAttachments(list) {
+  if (!Array.isArray(list) || !list.length) return '';
+  const lines = list.slice(0, MAX_ATTACHMENTS).map((a, i) =>
+    `תמונה מצורפת ${i + 1}: ${ATTACHMENT_ROLES[a.role] || ATTACHMENT_ROLES.include}${a.note ? ` – ${a.note}` : ''}`);
+  return `תמונות שהמשתמש צירף לעיצוב:\n${lines.join('\n')}`;
+}
+
+export const LOGO_POSITIONS = {
+  'top-center': 'top-center',
+  'top-right': 'top-right corner',
+  'top-left': 'top-left corner',
+  'bottom-center': 'bottom-center',
+};
+
+/**
+ * logoMode 'overlay' (default): the model leaves room and the browser stamps the original logo file,
+ * so the logo is pixel-identical in every post. 'ai': the logo image is sent and blended in by the model.
+ */
+export const buildImagePrompt = ({ imagePrompt, aspectRatio, logoMode = 'overlay', hasLogo, logoPos = 'top-center', attachments = [], instruction }) => {
   if (instruction) {
-    return `Edit the attached marketing poster: ${instruction}. Keep everything else identical, including the logo and the exact Hebrew text.`;
+    return `Edit the attached marketing poster: ${instruction}. Keep everything else identical, including the exact Hebrew text${logoMode === 'overlay' ? ' and the empty logo area' : ' and the logo'}.`;
   }
+  const att = attachments.slice(0, MAX_ATTACHMENTS).map((a, i) => a.role === 'style'
+    ? `Attached image ${i + 1} is a STYLE REFERENCE only: match its mood, palette and layout feel, but do not copy its content or text.`
+    : `Attached image ${i + 1} must appear in the poster as a key visual${a.note ? ` (${a.note})` : ''}; keep it recognisable and do not distort people or products.`);
+  const area = LOGO_POSITIONS[logoPos] || LOGO_POSITIONS['top-center'];
+  const logo = logoMode === 'ai' && hasLogo
+    ? `The LAST attached image is the brand logo: place it clearly at the ${area}, unaltered — do not redraw, restyle or distort it.`
+    : `Do NOT draw any logo, monogram, emblem or brand name. Keep a calm, uncluttered area at the ${area} (about 30% of the width, 18% of the height) with no text or important objects — the real logo will be placed there afterwards.`;
   return [
     imagePrompt,
-    hasLogo ? 'Use the attached image as the brand logo: place it clearly and unaltered, do not redraw or distort it.' : '',
-    `Aspect ratio ${aspectRatio}. Social media marketing poster, clean professional layout, legible typography, right-to-left Hebrew text rendered exactly as specified.`,
+    ...att,
+    logo,
+    `Aspect ratio ${aspectRatio}. Social media marketing poster, clean professional layout, legible typography, right-to-left Hebrew text rendered exactly as specified, correct Hebrew spelling.`,
   ].filter(Boolean).join('\n\n');
 };

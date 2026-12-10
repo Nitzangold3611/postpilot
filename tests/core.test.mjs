@@ -24,10 +24,28 @@ test('normaliseCompose handles fenced JSON and strips # from hashtags', () => {
   assert.deepEqual(r.hashtags, ['בדיקות', 'QA']);
 });
 
-test('image prompt: create vs edit', () => {
-  assert.match(buildImagePrompt({ imagePrompt: 'X', aspectRatio: '4:5', hasLogo: true }), /Aspect ratio 4:5[\s\S]*/);
-  assert.match(buildImagePrompt({ imagePrompt: 'X', aspectRatio: '1:1', hasLogo: true }), /logo/);
-  assert.match(buildImagePrompt({ instruction: 'smaller logo' }), /^Edit the attached/);
+test('image prompt: overlay mode leaves room and forbids drawing the logo', () => {
+  const p = buildImagePrompt({ imagePrompt: 'X', aspectRatio: '4:5', hasLogo: true, logoPos: 'top-right' });
+  assert.match(p, /Aspect ratio 4:5/);
+  assert.match(p, /Do NOT draw any logo/);
+  assert.match(p, /top-right corner/);
+});
+
+test('image prompt: ai mode sends logo, attachments get numbered roles', () => {
+  const p = buildImagePrompt({ imagePrompt: 'X', aspectRatio: '1:1', logoMode: 'ai', hasLogo: true,
+    attachments: [{ role: 'include', note: 'the team' }, { role: 'style' }] });
+  assert.match(p, /LAST attached image is the brand logo/);
+  assert.match(p, /Attached image 1 must appear[\s\S]*the team/);
+  assert.match(p, /Attached image 2 is a STYLE REFERENCE/);
+  assert.match(buildImagePrompt({ instruction: 'brighter' }), /^Edit the attached/);
+});
+
+test('compose instruction: spelling, no repeated brand name, attachments listed', () => {
+  const s = buildComposeInstruction(brand, { ...brief, attachments: [{ role: 'style', note: 'פוסטר ישן' }] });
+  assert.match(s, /כתיב מלא/);
+  assert.match(s, /אל תכתוב אותו שוב/);
+  assert.match(s, /אל תמציא שירותים/);
+  assert.match(s, /תמונה מצורפת 1: השראה לסגנון בלבד – פוסטר ישן/);
 });
 
 test('parseDataUrl', () => {
