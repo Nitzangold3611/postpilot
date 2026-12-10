@@ -6,8 +6,8 @@ export default async () =>
     ok: true,
     passcodeRequired: !!env('APP_PASSCODE'),
     gemini: !!env('GEMINI_API_KEY'),
-    textModel: env('GEMINI_TEXT_MODEL', 'gemini-2.5-flash'),
-    imageModel: env('GEMINI_IMAGE_MODEL', 'gemini-3.1-flash-image'),
+    textModel: env('GEMINI_TEXT_MODEL', 'gemini-3.5-flash-lite'),
+    imageModel: env('GEMINI_IMAGE_MODEL', 'gemini-nano-banana-2.1'),
     networks: {
       telegram: !!env('TELEGRAM_BOT_TOKEN'),
       facebook: !!(env('FB_PAGE_ID') && env('FB_PAGE_TOKEN')),

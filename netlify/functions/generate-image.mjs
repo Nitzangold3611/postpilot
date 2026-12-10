@@ -19,7 +19,7 @@ export default handler(async (req) => {
     text: buildImagePrompt({ imagePrompt, aspectRatio, hasLogo: !!logoImg, instruction: base ? instruction : '' }),
   });
 
-  const data = await gemini(env('GEMINI_IMAGE_MODEL', 'gemini-3.1-flash-image'), {
+  const data = await gemini(env('GEMINI_IMAGE_MODEL', 'gemini-nano-banana-2.1'), {
     contents: [{ role: 'user', parts }],
     generationConfig: {
       responseModalities: ['IMAGE'],

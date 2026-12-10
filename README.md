@@ -22,7 +22,7 @@ tests/                  בדיקות יחידה (npm test)
 2. ב-Netlify: Add new site → Import from Git → בוחרים את הריפו ואת הענף לפריסה.
 3. מגדירים משתני סביבה (Site configuration → Environment variables), לפי `.env.example`:
    - `GEMINI_API_KEY` – חובה. מפתח בתשלום מ-Google AI Studio (Nano Banana דורש billing).
-   - `GEMINI_IMAGE_MODEL` – ברירת מחדל `gemini-3.1-flash-image` (Nano Banana 2). אפשר להחליף ל-Pro.
+   - `GEMINI_IMAGE_MODEL` – ברירת מחדל `gemini-nano-banana-2.1` (Nano Banana 2.1). אפשר להחליף ל-Pro.
    - `APP_PASSCODE` – מומלץ, כדי שזרים לא ישתמשו בקרדיט שלך. מזינים אותו במסך ההגדרות באפליקציה.
    - `TELEGRAM_BOT_TOKEN` – בוט מ-@BotFather, שמוסיפים כמנהל לערוץ או לקבוצה. את שם הערוץ (`@channel`) מזינים בהגדרות.
    - `FB_PAGE_ID`, `FB_PAGE_TOKEN`, `IG_USER_ID` – מאפליקציית Meta עם ההרשאות `pages_manage_posts`, `instagram_content_publish`.

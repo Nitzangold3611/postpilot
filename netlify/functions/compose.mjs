@@ -9,7 +9,7 @@ export default handler(async (req) => {
   const logo = parseDataUrl(brand.logo);
   if (logo) parts.push({ inline_data: { mime_type: logo.mimeType, data: logo.data } });
 
-  const data = await gemini(env('GEMINI_TEXT_MODEL', 'gemini-2.5-flash'), {
+  const data = await gemini(env('GEMINI_TEXT_MODEL', 'gemini-3.5-flash-lite'), {
     contents: [{ role: 'user', parts }],
     generationConfig: {
       temperature: 0.9,
