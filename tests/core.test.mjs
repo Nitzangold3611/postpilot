@@ -83,3 +83,13 @@ test('instagram: container then publish', async () => {
   assert.match(f.calls[1].url, /\/9\/media_publish$/);
   assert.equal(new URLSearchParams(f.calls[1].opts.body).get('creation_id'), 'c1');
 });
+
+import { friendlyGeminiError } from '../netlify/functions/lib/common.mjs';
+test('friendly Gemini errors', () => {
+  const freeTier = 'You exceeded your current quota... generate_content_free_tier_requests, limit: 0, model: x';
+  assert.match(friendlyGeminiError(429, freeTier), /להפעיל חיוב/);
+  assert.match(friendlyGeminiError(429, 'Quota exceeded ... per minute'), /בעוד דקה/);
+  assert.match(friendlyGeminiError(429, 'Generate content requests per day limit exceeded, limit: 50'), /המכסה היומית/);
+  assert.match(friendlyGeminiError(404, 'models/x is no longer available', 'x'), /המודל x לא זמין/);
+  assert.match(friendlyGeminiError(400, 'API key not valid'), /GEMINI_API_KEY/);
+});

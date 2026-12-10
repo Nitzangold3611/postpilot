@@ -62,10 +62,31 @@ export const gemini = async (model, body) => {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const msg = data?.error?.message || `Gemini error ${res.status}`;
-    throw Object.assign(new Error(msg), { status: 502 });
+    const raw = data?.error?.message || `Gemini error ${res.status}`;
+    console.error('Gemini error', res.status, raw);
+    throw Object.assign(new Error(friendlyGeminiError(res.status, raw, model)), { status: 502 });
   }
   return data;
 };
 
-export const partsOf = (data) => data?.candidates?.[0]?.content?.parts || [];
+/** Turns Google's long English errors into a short Hebrew message the user can act on. */
+export const friendlyGeminiError = (status, raw = '', model = '') => {
+  const text = String(raw);
+  if (status === 429 || /quota|RESOURCE_EXHAUSTED/i.test(text)) {
+    if (/free_tier/i.test(text) && /limit:\s*0\b/.test(text)) {
+      return 'המפתח של Gemini נמצא במסלול החינמי, שלא כולל את המודל הזה. צריך להפעיל חיוב (billing) ב-Google AI Studio.';
+    }
+    if (/per day|PerDay/i.test(text)) return 'נגמרה המכסה היומית של Gemini. אפשר להגדיל אותה בהגדרות החיוב ב-Google AI Studio, או לנסות מחר.';
+    return 'יותר מדי בקשות ל-Gemini ברגע זה. נסה שוב בעוד דקה.';
+  }
+  if (status === 400 && /API key not valid|API_KEY_INVALID/i.test(text)) return 'מפתח ה-Gemini לא תקין. בדוק את GEMINI_API_KEY ב-Netlify.';
+  if (status === 403) return 'אין הרשאה לשימוש ב-Gemini עם המפתח הזה. בדוק שה-API מופעל בפרויקט ב-Google.';
+  if (status === 404 || /no longer available|not found/i.test(text)) {
+    return `המודל ${model} לא זמין יותר. צריך לעדכן את שם המודל (GEMINI_TEXT_MODEL / GEMINI_IMAGE_MODEL ב-Netlify).`;
+  }
+  if (/safety|blocked/i.test(text)) return 'Gemini חסם את הבקשה מטעמי בטיחות תוכן. נסה לנסח את הבריף אחרת.';
+  if (status >= 500) return 'שירות Gemini לא זמין כרגע. נסה שוב בעוד כמה דקות.';
+  return `שגיאה מ-Gemini: ${text.slice(0, 160)}`;
+};
+
+export const partsOf =(data) => data?.candidates?.[0]?.content?.parts || [];
