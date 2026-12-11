@@ -20,6 +20,36 @@ const session = { compose: null, images: {}, raw: {}, format: '1:1', results: {}
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Math.random().toString(36).slice(2, 10);
 
+// ---------- brands (several per browser, one active) ----------
+const brands = {
+  all() {
+    const old = store.get('brand'); // migrate the single-brand format of v0.1
+    if (old && !store.get('brands')) {
+      const id = uid();
+      store.set('brands', [{ ...old, id }]);
+      store.set('activeBrandId', id);
+      store.set('posts', store.get('posts', []).map((p) => ({ brandId: id, ...p })));
+      localStorage.removeItem('pp.brand');
+    }
+    return store.get('brands', []);
+  },
+  get(id) { return this.all().find((b) => b.id === id) || null; },
+  active() { const list = this.all(); return list.find((b) => b.id === store.get('activeBrandId')) || list[0] || null; },
+  setActive(id) { store.set('activeBrandId', id); },
+  save(brand) {
+    const list = this.all();
+    const i = list.findIndex((b) => b.id === brand.id);
+    if (i >= 0) list[i] = brand; else list.push(brand);
+    store.set('brands', list);
+  },
+  remove(id) {
+    store.set('brands', this.all().filter((b) => b.id !== id));
+    store.set('posts', store.get('posts', []).filter((p) => p.brandId !== id));
+    localStorage.removeItem('pp.brandDraft:' + id);
+    if (store.get('activeBrandId') === id) store.set('activeBrandId', this.all()[0]?.id || null);
+  },
+};
+
 let toastTimer;
 function toast(msg, isError = false) {
   const t = document.getElementById('toast');
@@ -234,8 +264,8 @@ async function renderInput(s, data, el) {
         try {
           data.logo = await fileToDataUrl(f);
           const cols = await extractColors(data.logo);
-          // Fill missing slots with neutral defaults so a one-colour logo still gives a usable palette.
-          if (cols.length) data.colors = [...cols, '#1d1b26', '#f4f1ea', '#ffd166'].filter((c, n, a) => a.indexOf(c) === n).slice(0, 3);
+          // Always replace the palette for the new logo; pad with neutral defaults when the logo has few colours.
+          data.colors = [...cols, '#1d1b26', '#f4f1ea', '#ffd166'].filter((c, n, a) => a.indexOf(c) === n).slice(0, 3);
           renderInput(s, data, el);
         } catch (err) { toast(err.message, true); }
       };
@@ -335,13 +365,13 @@ async function renderInput(s, data, el) {
 
 // ---------- views ----------
 function viewHome() {
-  const brand = store.get('brand');
+  const brand = brands.active();
   if (!brand) {
     $app.innerHTML = `
       <section class="hero">
         <h1>פוסט שיווקי מעוצב, בכל הרשתות, תוך 2 דקות</h1>
         <p class="muted">עונים על כמה שאלות, מעלים לוגו – ו-PostPilot כותב את הטקסט, מעצב פוסטר עם Nano Banana ומפרסם.</p>
-        <div><a href="#/brand" class="btn btn-primary">בואו נתחיל ←</a></div>
+        <div><a href="#/brand/new" class="btn btn-primary">בואו נתחיל ←</a></div>
         <div class="steps3">
           <div class="card"><b>1. ערכת מותג</b><span class="muted">9 שאלות קצרות, פעם אחת בלבד.</span></div>
           <div class="card"><b>2. בריף לפוסט</b><span class="muted">7 שאלות מנחות לכל פוסט חדש.</span></div>
@@ -350,14 +380,19 @@ function viewHome() {
       </section>`;
     return;
   }
-  const posts = store.get('posts', []);
+  const all = brands.all();
+  const posts = store.get('posts', []).filter((p) => !p.brandId || p.brandId === brand.id);
   $app.innerHTML = `
     <div class="stack">
       <div class="card brand-card">
         <img src="${brand.logo}" alt="לוגו ${esc(brand.name)}">
         <div style="flex:1">
-          <h2>${esc(brand.name)}</h2>
+          ${all.length > 1 ? `
+          <label class="sr-only" for="switch">מותג פעיל</label>
+          <select id="switch" class="brand-switch">${all.map((b) => `<option value="${b.id}" ${b.id === brand.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>`
+          : `<h2>${esc(brand.name)}</h2>`}
           <div class="muted small">${esc(brand.tone)} · ${esc(brand.style)} · ${(brand.colors || []).map((c) => `<span class="dot" style="background:${esc(c)}"></span>`).join(' ')}</div>
+          <div class="row small" style="margin-top:.35rem"><a href="#/brands">ניהול מותגים</a><a href="#/brand/new">+ הוספת מותג</a></div>
         </div>
         <a class="btn btn-primary" href="#/new">+ פוסט חדש</a>
       </div>
@@ -366,24 +401,69 @@ function viewHome() {
         <a class="post-tile" href="#/post/${p.id}">
           ${p.thumb ? `<img src="${p.thumb}" alt="">` : '<img alt="">'}
           <div><b>${esc(p.compose?.headline || p.brief?.goal)}</b><br><span class="muted small">${new Date(p.createdAt).toLocaleDateString('he-IL')} · ${Object.keys(p.published || {}).length ? 'פורסם' : 'טיוטה'}</span></div>
-        </a>`).join('')}</div>` : '<p class="muted">עוד אין פוסטים. לחץ על "פוסט חדש" כדי להתחיל.</p>'}
+        </a>`).join('')}</div>` : '<p class="muted">עוד אין פוסטים למותג הזה. לחץ על "פוסט חדש" כדי להתחיל.</p>'}
     </div>`;
+  document.getElementById('switch')?.addEventListener('change', (e) => { brands.setActive(e.target.value); viewHome(); });
 }
 
-function viewBrand() {
-  const existing = store.get('brand', {});
-  const draft = store.get('brandDraft') || { ...existing };
+function viewBrands() {
+  const all = brands.all();
+  const active = brands.active();
+  if (!all.length) { location.hash = '#/brand/new'; return; }
+  $app.innerHTML = `
+    <div class="row spread" style="margin-bottom:1rem">
+      <h1>המותגים שלי</h1>
+      <a class="btn btn-primary" href="#/brand/new">+ הוספת מותג</a>
+    </div>
+    <div class="brand-list">${all.map((b) => `
+      <div class="card brand-card">
+        <img src="${b.logo}" alt="לוגו ${esc(b.name)}">
+        <div style="flex:1">
+          <h2>${esc(b.name)} ${b.id === active?.id ? '<span class="badge">פעיל</span>' : ''}</h2>
+          <div class="muted small">${esc(b.description)}</div>
+          <div class="small" style="margin-top:.25rem">${(b.colors || []).map((c) => `<span class="dot" style="background:${esc(c)}"></span>`).join(' ')}</div>
+        </div>
+        <div class="row">
+          ${b.id !== active?.id ? `<button class="btn btn-sm" data-use="${b.id}">הפוך לפעיל</button>` : ''}
+          <a class="btn btn-sm" href="#/brand/edit/${b.id}">עריכה</a>
+          <button class="btn btn-sm btn-danger" data-del="${b.id}">מחיקה</button>
+        </div>
+      </div>`).join('')}</div>`;
+  $app.querySelectorAll('[data-use]').forEach((x) => (x.onclick = () => { brands.setActive(x.dataset.use); toast('המותג הפעיל הוחלף'); viewBrands(); }));
+  $app.querySelectorAll('[data-del]').forEach((x) => (x.onclick = () => {
+    const b = brands.get(x.dataset.del);
+    const n = store.get('posts', []).filter((p) => p.brandId === b.id).length;
+    if (!confirm(`למחוק את המותג "${b.name}"${n ? ` ואת ${n} הפוסטים שלו` : ''}? אי אפשר לבטל את זה.`)) return;
+    brands.remove(b.id);
+    toast('המותג נמחק');
+    viewBrands();
+  }));
+}
+
+function viewBrand(mode, id) {
+  if (mode !== 'new' && mode !== 'edit') { location.hash = brands.all().length ? '#/brands' : '#/brand/new'; return; }
+  const existing = mode === 'edit' ? brands.get(id) : null;
+  if (mode === 'edit' && !existing) { location.hash = '#/brands'; return; }
+  const key = 'brandDraft:' + (existing ? existing.id : 'new');
+  const draft = store.get(key) || (existing ? { ...existing } : { id: uid() });
   renderWizard({
-    steps: BRAND_STEPS, data: draft, title: 'ערכת מותג', storeKey: 'brandDraft',
-    onFinish: (d) => { store.set('brand', d); toast('ערכת המותג נשמרה ✓'); location.hash = '#/new'; },
+    steps: BRAND_STEPS, data: draft, storeKey: key,
+    title: existing ? `עריכת מותג · ${existing.name}` : 'מותג חדש',
+    onFinish: (d) => {
+      brands.save(d);
+      brands.setActive(d.id);
+      toast(existing ? 'המותג עודכן ✓' : 'המותג נוסף ✓');
+      location.hash = existing ? '#/brands' : '#/new';
+    },
   });
 }
 
 function viewNew() {
-  if (!store.get('brand')) { location.hash = '#/brand'; return; }
+  const active = brands.active();
+  if (!active) { location.hash = '#/brand/new'; return; }
   const draft = store.get('briefDraft') || {};
   renderWizard({
-    steps: BRIEF_STEPS, data: draft, title: 'פוסט חדש', storeKey: 'briefDraft',
+    steps: BRIEF_STEPS, data: draft, title: `פוסט חדש · ${active.name}`, storeKey: 'briefDraft',
     onFinish: (d) => { store.set('brief', d); location.hash = '#/review'; },
   });
 }
@@ -419,7 +499,7 @@ function viewReview() {
 }
 
 async function viewStudio() {
-  const brand = store.get('brand');
+  const brand = brands.active();
   const brief = store.get('brief');
   if (!brand || !brief) { location.hash = '#/'; return; }
 
@@ -429,6 +509,7 @@ async function viewStudio() {
       const attachments = (brief.attachments || []).map(({ role, note }) => ({ role, note })); // text model gets roles only
       session.compose = await api('/api/compose', { brand, brief: { ...brief, ...(brief.facts || {}), attachments } });
       session.postId = uid();
+      session.brandId = brand.id;
       savePost();
     } catch (e) {
       $app.innerHTML = `<div class="card stack"><h2 class="bad">לא הצלחתי ליצור את הפוסט</h2><p>${esc(e.message)}</p>
@@ -555,7 +636,7 @@ const captionFor = (n) => {
 const loadImg = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
 const LOGO_SIZES = { small: 0.16, medium: 0.22, large: 0.3 };
 const logoSettings = () => {
-  const b = store.get('brand', {});
+  const b = brands.active() || {};
   return { mode: b.logoMode || 'overlay', pos: b.logoPos || 'top-center', size: b.logoSize || 'medium' };
 };
 
@@ -606,13 +687,13 @@ async function stampLogo(posterUrl, logoUrl, { pos, size }) {
 async function finishImage(format) {
   const raw = session.raw[format];
   if (!raw) return;
-  const brand = store.get('brand');
+  const brand = brands.active();
   const ls = logoSettings();
   session.images[format] = ls.mode === 'overlay' && brand.logo ? await stampLogo(raw, brand.logo, ls) : raw;
 }
 
 async function generateImage(format, instruction) {
-  const brand = store.get('brand');
+  const brand = brands.active();
   const brief = store.get('brief', {});
   const ls = logoSettings();
   const prevShown = session.images[format];
@@ -639,8 +720,8 @@ async function generateImage(format, instruction) {
 }
 
 async function updateLogoSettings(patch) {
-  const brand = store.get('brand');
-  store.set('brand', { ...brand, ...patch });
+  const brand = brands.active();
+  brands.save({ ...brand, ...patch });
   // Position/size re-stamp instantly; a mode change applies on the next generation.
   if (!('logoMode' in patch)) for (const f of Object.keys(session.raw)) await finishImage(f);
   drawStudio();
@@ -677,7 +758,7 @@ function savePost() {
   const posts = store.get('posts', []).filter((p) => p.id !== session.postId);
   const published = Object.fromEntries(Object.entries(session.results).filter(([, r]) => r.ok).map(([k]) => [k, new Date().toISOString()]));
   posts.unshift({
-    id: session.postId, createdAt: Date.now(), brief: store.get('brief'),
+    id: session.postId, brandId: session.brandId || brands.active()?.id, createdAt: Date.now(), brief: store.get('brief'),
     compose: session.compose, thumb: session.thumb || '', published,
   });
   store.set('posts', posts.slice(0, 30));
@@ -718,7 +799,7 @@ async function viewSettings() {
         <label class="field"><span>קוד גישה (אם הוגדר APP_PASSCODE בשרת)</span><input type="password" id="pass" value="${esc(s.passcode)}"></label>
         <label class="field"><span>ערוצים / קבוצות בטלגרם (מופרדים בפסיק)</span><input type="text" id="tg" value="${esc(s.telegramTargets)}" placeholder="@mychannel, -1001234567890"></label>
         <p class="muted small">הוסף את הבוט כמנהל בערוץ או בקבוצה לפני הפרסום.</p>
-        <div class="row"><button class="btn btn-primary" id="save">שמירה</button><a class="btn" href="#/brand">עריכת ערכת מותג</a></div>
+        <div class="row"><button class="btn btn-primary" id="save">שמירה</button><a class="btn" href="#/brands">ניהול מותגים</a></div>
       </div>
       <div class="card stack">
         <h2>מצב חיבורים בשרת</h2>
@@ -740,10 +821,11 @@ async function viewSettings() {
 
 // ---------- router ----------
 function route() {
-  const [, page, arg] = (location.hash || '#/').split('/');
+  const [, page, arg, extra] = (location.hash || '#/').split('/');
   window.scrollTo(0, 0);
   switch (page) {
-    case 'brand': return viewBrand();
+    case 'brand': return viewBrand(arg, extra);
+    case 'brands': return viewBrands();
     case 'new': return viewNew();
     case 'review': return viewReview();
     case 'studio': return viewStudio();

@@ -133,3 +133,10 @@ details.prompt pre { white-space: pre-wrap; direction: ltr; text-align: left; ba
 #toast { position: fixed; bottom: 1.25rem; left: 50%; transform: translateX(-50%) translateY(150%); background: var(--ink); color: #fff; padding: .7rem 1.2rem; border-radius: 10px; transition: transform .25s, opacity .25s; z-index: 50; max-width: 90vw; opacity: 0; pointer-events: none; }
 #toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
 #toast.error { background: var(--bad); }
+
+.brand-list { display: grid; gap: 1rem; }
+.brand-list .brand-card { flex-wrap: wrap; }
+.brand-switch { width: auto; font-size: 1.25rem; font-weight: 700; padding: .35rem .6rem; margin-bottom: .25rem; }
+.btn-danger { color: var(--bad); border-color: #f0c9cc; }
+.btn-danger:hover { background: #fdf1f2; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
