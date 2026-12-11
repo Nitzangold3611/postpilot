@@ -49,9 +49,10 @@ ${describeAttachments(brief.attachments)}
   linkedin: מקצועי, ערך לקורא.
   groups: טקסט לפרסום ידני בקבוצות, אישי ולא "פרסומי".
 - hashtags: 5-8 בעברית או באנגלית, בלי סימן #.
+- backgroundPrompt באנגלית: אותו עיצוב כמו imagePrompt אבל כרקע בלבד – בלי שום טקסט, אותיות או לוגו – עם אזור רגוע ופנוי לכותרת בשליש התחתון. עד 600 תווים.
 
 החזר JSON בלבד במבנה:
-{"headline": string, "subheadline": string, "imagePrompt": string, "captions": {"facebook": string, "instagram": string, "telegram": string, "linkedin": string, "groups": string}, "hashtags": string[]}`;
+{"headline": string, "subheadline": string, "imagePrompt": string, "backgroundPrompt": string, "captions": {"facebook": string, "instagram": string, "telegram": string, "linkedin": string, "groups": string}, "hashtags": string[]}`;
 };
 
 export const COMPOSE_SCHEMA = {
@@ -60,6 +61,7 @@ export const COMPOSE_SCHEMA = {
     headline: { type: 'STRING' },
     subheadline: { type: 'STRING' },
     imagePrompt: { type: 'STRING' },
+    backgroundPrompt: { type: 'STRING' },
     captions: {
       type: 'OBJECT',
       properties: Object.fromEntries(NETWORKS.map((n) => [n, { type: 'STRING' }])),
@@ -79,6 +81,7 @@ export const normaliseCompose = (raw) => {
     headline: String(obj?.headline || '').trim(),
     subheadline: String(obj?.subheadline || '').trim(),
     imagePrompt: String(obj?.imagePrompt || '').trim(),
+    backgroundPrompt: String(obj?.backgroundPrompt || obj?.imagePrompt || '').trim(),
     captions,
     hashtags: (obj?.hashtags || []).map((h) => String(h).replace(/^#/, '').trim()).filter(Boolean),
   };
@@ -124,4 +127,10 @@ export const buildImagePrompt = ({ imagePrompt, aspectRatio, logoMode = 'overlay
     logo,
     `Aspect ratio ${aspectRatio}. Social media marketing poster, clean professional layout, legible typography, right-to-left Hebrew text rendered exactly as specified, correct Hebrew spelling.`,
   ].filter(Boolean).join('\n\n');
+};
+
+/** Prompt for text-free engines (FLUX): Hebrew text is added later in the browser. Max 2048 chars for Cloudflare. */
+export const buildBackgroundPrompt = (backgroundPrompt = '') => {
+  const tail = '\n\nBackground artwork only for a social media post. Absolutely no text, no letters, no words, no numbers, no logos, no watermarks. Keep the lower third calm and uncluttered for a headline.';
+  return String(backgroundPrompt).slice(0, 2048 - tail.length) + tail;
 };

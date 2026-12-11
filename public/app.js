@@ -493,7 +493,7 @@ function viewReview() {
     </section>`;
   document.getElementById('edit').onclick = () => store.set('briefDraft', { ...brief, __step: 0 });
   document.getElementById('go').onclick = () => {
-    session.compose = null; session.images = {}; session.raw = {}; session.results = {}; session.format = '1:1'; session.thumb = '';
+    session.compose = null; session.images = {}; session.raw = {}; session.results = {}; session.format = '1:1'; session.thumb = ''; session.texts = null;
     location.hash = '#/studio';
   };
 }
@@ -502,6 +502,7 @@ async function viewStudio() {
   const brand = brands.active();
   const brief = store.get('brief');
   if (!brand || !brief) { location.hash = '#/'; return; }
+  await health(); // engine choice depends on what the server has configured
 
   if (!session.compose) {
     $app.innerHTML = `<div class="card loading"><div class="spinner"></div><b>כותב את הטקסטים ובונה פרומפט עיצובי…</b><span class="small">Gemini עובד על זה</span></div>`;
@@ -531,6 +532,10 @@ function drawStudio() {
   session.capNet = capNet;
   const img = session.images[session.format];
   const ls = logoSettings();
+  const eng = engine();
+  const free = eng === 'cloudflare';
+  if (free) ls.mode = 'overlay'; // FLUX can't draw the logo, so it is always stamped
+  const t = session.texts || (session.texts = { headline: c.headline, sub: c.subheadline });
 
   $app.innerHTML = `
     <div class="row spread" style="margin-bottom:1rem">
@@ -539,23 +544,35 @@ function drawStudio() {
     </div>
     <div class="studio">
       <div class="card stack">
+        <div class="logo-controls">
+          <span>מנוע עיצוב:</span>
+          <select id="engine" aria-label="מנוע עיצוב">
+            <option value="nano" ${!free ? 'selected' : ''} ${h.gemini === false ? 'disabled' : ''}>Nano Banana · בתשלום, עברית בתוך העיצוב</option>
+            <option value="cloudflare" ${free ? 'selected' : ''} ${!h.cloudflare ? 'disabled' : ''}>Cloudflare FLUX · חינם${h.cloudflare ? '' : ' (לא מוגדר)'}</option>
+          </select>
+        </div>
         <div class="tabs" role="tablist">${formats.map(([f, l]) => `
           <button class="tab" role="tab" aria-selected="${session.format === f}" data-f="${f}">${f} <span class="small">${l}</span></button>`).join('')}</div>
         <div class="poster-frame" id="poster">
-          ${img === 'loading' ? '<div class="loading"><div class="spinner"></div><b>Nano Banana מעצב את הפוסטר…</b><span class="small">זה לוקח בדרך כלל 10–30 שניות</span></div>'
+          ${img === 'loading' ? `<div class="loading"><div class="spinner"></div><b>${free ? 'Cloudflare FLUX יוצר רקע…' : 'Nano Banana מעצב את הפוסטר…'}</b><span class="small">${free ? 'בדרך כלל כמה שניות' : 'זה לוקח בדרך כלל 10–30 שניות'}</span></div>`
             : img ? `<img src="${img}" alt="הפוסטר שנוצר">`
             : '<div class="loading"><button class="btn btn-primary" id="gen">צור פוסטר בפורמט הזה</button></div>'}
         </div>
+        ${free ? `
+        <div class="fields">
+          <label class="field"><span>כותרת על הפוסטר</span><input type="text" id="tHead" value="${esc(t.headline)}"></label>
+          <label class="field"><span>שורת משנה</span><input type="text" id="tSub" value="${esc(t.sub)}"></label>
+        </div>` : `
         <div class="row">
           <input type="text" id="refine" placeholder='תיקון בשיחה, למשל: "הלוגו גדול מדי, רקע בהיר יותר"' style="flex:1" ${!img || img === 'loading' ? 'disabled' : ''}>
           <button class="btn" id="refineBtn" ${!img || img === 'loading' ? 'disabled' : ''}>תקן</button>
-        </div>
+        </div>`}
         <div class="logo-controls">
           <span>לוגו:</span>
-          <select id="logoMode" aria-label="אופן שילוב הלוגו">
+          ${free ? '' : `<select id="logoMode" aria-label="אופן שילוב הלוגו">
             <option value="overlay" ${ls.mode === 'overlay' ? 'selected' : ''}>קובץ מקורי (מדויק)</option>
             <option value="ai" ${ls.mode === 'ai' ? 'selected' : ''}>משולב בעיצוב (AI)</option>
-          </select>
+          </select>`}
           ${ls.mode === 'overlay' ? `
           <select id="logoPos" aria-label="מיקום הלוגו">
             ${[['top-center', 'למעלה במרכז'], ['top-right', 'למעלה מימין'], ['top-left', 'למעלה משמאל'], ['bottom-center', 'למטה במרכז']]
@@ -566,7 +583,9 @@ function drawStudio() {
               .map(([v, l]) => `<option value="${v}" ${ls.size === v ? 'selected' : ''}>${l}</option>`).join('')}
           </select>` : ''}
         </div>
-        <p class="muted small" style="margin:0">${ls.mode === 'overlay'
+        <p class="muted small" style="margin:0">${free
+          ? 'במנוע החינמי הרקע נוצר בלי טקסט, והכותרת והלוגו מתווספים כאן – כך שהעברית תמיד מדויקת. אפשר לערוך את הכותרת ולראות את השינוי מיד.'
+          : ls.mode === 'overlay'
           ? 'הלוגו המקורי מודבק על הפוסטר, זהה בכל פוסט. שינוי מיקום קבוע עובד הכי טוב עם "גרסה חדשה".'
           : 'Nano Banana משלב את הלוגו בעיצוב – יפה יותר, אבל הלוגו עלול להשתנות מעט. לחץ "גרסה חדשה" כדי להחיל.'}</p>
         <div class="row">
@@ -606,16 +625,35 @@ function drawStudio() {
   $app.querySelectorAll('[data-n]').forEach((b) => (b.onclick = () => { session.capNet = b.dataset.n; drawStudio(); }));
   document.getElementById('caption').oninput = (e) => { c.captions[capNet] = e.target.value; savePost(); };
   document.getElementById('gen')?.addEventListener('click', () => generateImage(session.format));
-  document.getElementById('regen').onclick = () => generateImage(session.format);
-  document.getElementById('logoMode').onchange = (e) => updateLogoSettings({ logoMode: e.target.value });
+  document.getElementById('regen').onclick = () => { if (free) session.wantNewBg = true; generateImage(session.format); };
+  document.getElementById('engine').onchange = (e) => {
+    store.set('settings', { ...store.get('settings', {}), engine: e.target.value });
+    session.images = {}; session.raw = {};
+    drawStudio();
+    generateImage(session.format);
+  };
+  let typing;
+  const retext = () => {
+    session.texts = { headline: document.getElementById('tHead').value, sub: document.getElementById('tSub').value };
+    clearTimeout(typing);
+    typing = setTimeout(async () => {
+      await finishAll();
+      const el = document.querySelector('#poster img');
+      if (el) el.src = session.images[session.format];
+    }, 250);
+  };
+  document.getElementById('tHead')?.addEventListener('input', retext);
+  document.getElementById('tSub')?.addEventListener('input', retext);
+  document.getElementById('logoMode')?.addEventListener('change', (e) => updateLogoSettings({ logoMode: e.target.value }));
+
   document.getElementById('logoPos')?.addEventListener('change', (e) => updateLogoSettings({ logoPos: e.target.value }));
   document.getElementById('logoSize')?.addEventListener('change', (e) => updateLogoSettings({ logoSize: e.target.value }));
   const refine = () => {
     const v = document.getElementById('refine').value.trim();
     if (v) generateImage(session.format, v);
   };
-  document.getElementById('refineBtn').onclick = refine;
-  document.getElementById('refine').onkeydown = (e) => { if (e.key === 'Enter') refine(); };
+  document.getElementById('refineBtn')?.addEventListener('click', refine);
+  document.getElementById('refine')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') refine(); });
   $app.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = async (e) => {
     e.preventDefault();
     const n = b.dataset.copy;
@@ -684,13 +722,89 @@ async function stampLogo(posterUrl, logoUrl, { pos, size }) {
   return c.toDataURL('image/png');
 }
 
+// ---------- free engine: Hebrew text drawn in the browser ----------
+const FORMAT_SIZE = { '1:1': [1080, 1080], '4:5': [1080, 1350], '9:16': [1080, 1920] };
+const engine = () => {
+  const h = session.health || {};
+  const chosen = store.get('settings', {}).engine;
+  if (chosen === 'cloudflare' && h.cloudflare) return 'cloudflare';
+  if (chosen === 'nano' && h.gemini !== false) return 'nano';
+  return h.gemini === false && h.cloudflare ? 'cloudflare' : 'nano';
+};
+
+function wrapLines(ctx, text, maxW) {
+  const words = String(text || '').split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? line + ' ' + w : w;
+    if (ctx.measureText(test).width > maxW && line) { lines.push(line); line = w; } else line = test;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/** Square background → any format (blurred fill around it) + Hebrew headline, all on a canvas. */
+async function renderTextPoster(bgUrl, format, { headline, sub, accent }) {
+  const [W, H] = FORMAT_SIZE[format] || FORMAT_SIZE['1:1'];
+  await Promise.all([document.fonts.load('800 80px Heebo'), document.fonts.load('500 40px Heebo')]).catch(() => {});
+  const bg = await loadImg(bgUrl);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  // Blurred cover fill, then the square image fitted to the width.
+  const cover = Math.max(W / bg.width, H / bg.height);
+  ctx.filter = 'blur(40px) brightness(.8)';
+  ctx.drawImage(bg, (W - bg.width * cover) / 2, (H - bg.height * cover) / 2, bg.width * cover, bg.height * cover);
+  ctx.filter = 'none';
+  const side = W;
+  ctx.drawImage(bg, 0, (H - side) / 2, side, side);
+  // Legibility gradient over the lower part.
+  const g = ctx.createLinearGradient(0, H * 0.45, 0, H);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.72)');
+  ctx.fillStyle = g; ctx.fillRect(0, H * 0.45, W, H * 0.55);
+  // Text block, bottom-up.
+  ctx.direction = 'rtl'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  const maxW = W * 0.84;
+  ctx.font = `800 ${Math.round(W * 0.085)}px Heebo`;
+  const hLines = wrapLines(ctx, headline, maxW).slice(0, 3);
+  ctx.font = `500 ${Math.round(W * 0.042)}px Heebo`;
+  const sLines = wrapLines(ctx, sub, maxW).slice(0, 2);
+  const hSize = W * 0.085, sSize = W * 0.042, gap = W * 0.03;
+  let y = H - H * 0.08 - sLines.length * sSize * 1.3;
+  const blockTop = y - hLines.length * hSize * 1.15 - (sLines.length ? gap : 0);
+  ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 12;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 ${Math.round(hSize)}px Heebo`;
+  hLines.forEach((l, i) => ctx.fillText(l, W / 2, blockTop + (i + 1) * hSize * 1.15 - hSize * 0.15));
+  if (sLines.length) {
+    const barY = blockTop + hLines.length * hSize * 1.15 + gap / 2;
+    ctx.shadowBlur = 0; ctx.fillStyle = accent || '#ffd166';
+    ctx.fillRect(W / 2 - W * 0.06, barY - 3, W * 0.12, 6);
+    ctx.shadowBlur = 8; ctx.fillStyle = 'rgba(255,255,255,.92)';
+    ctx.font = `500 ${Math.round(sSize)}px Heebo`;
+    sLines.forEach((l, i) => ctx.fillText(l, W / 2, barY + gap / 2 + (i + 1) * sSize * 1.3 - sSize * 0.25));
+  }
+  return c.toDataURL('image/png');
+}
+
 async function finishImage(format) {
-  const raw = session.raw[format];
-  if (!raw) return;
   const brand = brands.active();
   const ls = logoSettings();
+  if (engine() === 'cloudflare') {
+    if (!session.raw.bg) return;
+    const t = session.texts || {};
+    const base = await renderTextPoster(session.raw.bg, format, { headline: t.headline, sub: t.sub, accent: brand.colors?.[0] });
+    session.images[format] = brand.logo ? await stampLogo(base, brand.logo, ls) : base;
+    return;
+  }
+  const raw = session.raw[format];
+  if (!raw) return;
   session.images[format] = ls.mode === 'overlay' && brand.logo ? await stampLogo(raw, brand.logo, ls) : raw;
 }
+
+const finishAll = async () => {
+  for (const f of Object.keys(session.images)) if (session.images[f] && session.images[f] !== 'loading') await finishImage(f);
+};
 
 async function generateImage(format, instruction) {
   const brand = brands.active();
@@ -701,6 +815,18 @@ async function generateImage(format, instruction) {
   session.images[format] = 'loading';
   if (location.hash === '#/studio') drawStudio();
   try {
+    if (engine() === 'cloudflare') {
+      // One free background serves every format; "new version" asks for a new one.
+      if (!session.raw.bg || session.wantNewBg) {
+        const r = await api('/api/generate-background', { backgroundPrompt: session.compose.backgroundPrompt || session.compose.imagePrompt });
+        session.raw.bg = r.image; session.wantNewBg = false;
+        for (const f of Object.keys(session.images)) if (f !== format && session.images[f] !== 'loading') session.images[f] = null;
+      }
+      await finishImage(format);
+      if (format === '1:1' || !session.thumb) { session.thumb = await thumbOf(session.images[format]); savePost(); }
+      if (location.hash === '#/studio') drawStudio();
+      return;
+    }
     const body = instruction
       ? { aspectRatio: format, baseImage: prevRaw, instruction, logoMode: ls.mode }
       : {
@@ -723,7 +849,7 @@ async function updateLogoSettings(patch) {
   const brand = brands.active();
   brands.save({ ...brand, ...patch });
   // Position/size re-stamp instantly; a mode change applies on the next generation.
-  if (!('logoMode' in patch)) for (const f of Object.keys(session.raw)) await finishImage(f);
+  if (!('logoMode' in patch)) await finishAll();
   drawStudio();
 }
 
@@ -804,6 +930,7 @@ async function viewSettings() {
       <div class="card stack">
         <h2>מצב חיבורים בשרת</h2>
         ${row(h.gemini, 'Gemini / Nano Banana', 'חסר GEMINI_API_KEY')}
+        ${row(h.cloudflare, 'Cloudflare FLUX (מנוע חינמי)', 'חסר CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN')}
         ${row(h.networks?.telegram, 'טלגרם', 'חסר TELEGRAM_BOT_TOKEN')}
         ${row(h.networks?.facebook, 'עמוד פייסבוק', 'חסר FB_PAGE_ID / FB_PAGE_TOKEN')}
         ${row(h.networks?.instagram, 'אינסטגרם', 'חסר IG_USER_ID')}

@@ -9,6 +9,7 @@ public/                 אפליקציית ה-RTL (HTML/CSS/JS, בלי build)
 netlify/functions/
   compose.mjs           /api/compose         בריף ← טקסטים + פרומפט עיצובי (Gemini)
   generate-image.mjs    /api/generate-image  פוסטר / תיקון פוסטר (Nano Banana)
+  generate-background.mjs /api/generate-background רקע בלי טקסט (Cloudflare FLUX, חינם)
   publish.mjs           /api/publish         פרסום לרשת אחת
   media.mjs             /api/media/:id       מגיש תמונות לאינסטגרם (Netlify Blobs)
   health.mjs            /api/health          אילו חיבורים מוגדרים
@@ -23,6 +24,7 @@ tests/                  בדיקות יחידה (npm test)
 3. מגדירים משתני סביבה (Site configuration → Environment variables), לפי `.env.example`:
    - `GEMINI_API_KEY` – חובה. מפתח בתשלום מ-Google AI Studio (Nano Banana דורש billing).
    - `GEMINI_IMAGE_MODEL` – ברירת מחדל `gemini-nano-banana-2.1` (Nano Banana 2.1). אפשר להחליף ל-Pro.
+   - `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` – לא חובה. מנוע חינמי (FLUX, ‏10,000 Neurons ביום). טוקן עם הרשאת **Workers AI – Read**, ב-dash.cloudflare.com → My Profile → API Tokens.
    - `APP_PASSCODE` – מומלץ, כדי שזרים לא ישתמשו בקרדיט שלך. מזינים אותו במסך ההגדרות באפליקציה.
    - `TELEGRAM_BOT_TOKEN` – בוט מ-@BotFather, שמוסיפים כמנהל לערוץ או לקבוצה. את שם הערוץ (`@channel`) מזינים בהגדרות.
    - `FB_PAGE_ID`, `FB_PAGE_TOKEN`, `IG_USER_ID` – מאפליקציית Meta עם ההרשאות `pages_manage_posts`, `instagram_content_publish`.

@@ -6,6 +6,7 @@ export default async () =>
     ok: true,
     passcodeRequired: !!env('APP_PASSCODE'),
     gemini: !!env('GEMINI_API_KEY'),
+    cloudflare: !!(env('CLOUDFLARE_ACCOUNT_ID') && env('CLOUDFLARE_API_TOKEN')),
     textModel: env('GEMINI_TEXT_MODEL', 'gemini-3.5-flash-lite'),
     imageModel: env('GEMINI_IMAGE_MODEL', 'gemini-nano-banana-2.1'),
     networks: {

@@ -111,3 +111,28 @@ test('friendly Gemini errors', () => {
   assert.match(friendlyGeminiError(404, 'models/x is no longer available', 'x'), /המודל x לא זמין/);
   assert.match(friendlyGeminiError(400, 'API key not valid'), /GEMINI_API_KEY/);
 });
+
+import { cloudflareImage, friendlyCloudflareError } from '../netlify/functions/lib/cloudflare.mjs';
+import { buildBackgroundPrompt } from '../netlify/functions/lib/prompts.mjs';
+test('cloudflare: returns jpeg data url and calls the FLUX endpoint', async () => {
+  const f = mockFetch([{ success: true, result: { image: 'QUJD' } }]);
+  f.okStatus = true;
+  const fetchFn = async (url, opts) => { const r = await f(url, opts); return { ...r, ok: true }; };
+  const img = await cloudflareImage({ prompt: 'p', seed: 1, cfg: { accountId: 'acc', token: 't' }, fetchFn });
+  assert.equal(img, 'data:image/jpeg;base64,QUJD');
+  assert.match(f.calls[0].url, /accounts\/acc\/ai\/run\/@cf\/black-forest-labs\/flux-1-schnell$/);
+  assert.equal(f.calls[0].opts.headers.authorization, 'Bearer t');
+});
+test('cloudflare: friendly errors + missing config', async () => {
+  assert.match(friendlyCloudflareError(429, 'daily free allocation exceeded'), /02:00/);
+  assert.match(friendlyCloudflareError(401, 'Authentication error'), /CLOUDFLARE_API_TOKEN/);
+  await assert.rejects(cloudflareImage({ prompt: 'p', cfg: {} }), /לא מוגדר/);
+});
+test('background prompt forbids text and fits 2048 chars', () => {
+  const p = buildBackgroundPrompt('x'.repeat(5000));
+  assert.ok(p.length <= 2048);
+  assert.match(p, /no text/);
+});
+test('normaliseCompose falls back to imagePrompt for backgroundPrompt', () => {
+  assert.equal(normaliseCompose({ imagePrompt: 'IP', captions: {}, hashtags: [] }).backgroundPrompt, 'IP');
+});
