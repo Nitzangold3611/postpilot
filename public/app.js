@@ -540,7 +540,7 @@ function drawStudio() {
   $app.innerHTML = `
     <div class="row spread" style="margin-bottom:1rem">
       <h1>${esc(c.headline)}</h1>
-      <a class="btn btn-sm" href="#/review">→ חזרה לבריף</a>
+      <div class="row"><a class="btn btn-sm btn-primary" href="#/video">🎬 הפוך לסרטון</a><a class="btn btn-sm" href="#/review">→ חזרה לבריף</a></div>
     </div>
     <div class="studio">
       <div class="card stack">
@@ -953,6 +953,7 @@ function route() {
   switch (page) {
     case 'brand': return viewBrand(arg, extra);
     case 'brands': return viewBrands();
+    case 'video': return viewVideo();
     case 'new': return viewNew();
     case 'review': return viewReview();
     case 'studio': return viewStudio();
@@ -964,3 +965,360 @@ function route() {
 window.addEventListener('hashchange', route);
 health();
 route();
+
+// =====================================================================
+// Video: Gemini Omni Flash clip(s) + Hebrew narration + subtitles + logo,
+// assembled in the browser so the Hebrew is always exact.
+// =====================================================================
+const VOICES = [['Kore', 'קול נשי ענייני'], ['Aoede', 'קול נשי חם'], ['Zephyr', 'קול נשי בהיר'], ['Charon', 'קול גברי עמוק'], ['Puck', 'קול גברי אנרגטי'], ['Fenrir', 'קול גברי נלהב']];
+const video = { seconds: 12, aspect: '9:16', character: 'none', frames: [], consent: false, voiceMode: 'ai', voice: 'Kore',
+  script: '', niqqud: '', scenePrompt: '', extendPrompt: '', myAudio: null, subtitles: true, logo: true, clips: [], result: null, busy: false, log: [] };
+
+const subtitleChunksClient = (script, seconds, maxWords = 5) => {
+  const words = String(script || '').split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const per = seconds / words.length;
+  const out = [];
+  for (let i = 0; i < words.length; i += maxWords) out.push({ start: i * per, end: Math.min(words.length, i + maxWords) * per, text: words.slice(i, i + maxWords).join(' ') });
+  return out;
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function viewVideo() {
+  const brand = brands.active();
+  if (!brand || !session.compose) { toast('קודם צור פוסט, ואז אפשר להפוך אותו לסרטון', true); location.hash = session.compose ? '#/studio' : '#/'; return; }
+  const v = video;
+  $app.innerHTML = `
+    <div class="row spread" style="margin-bottom:1rem">
+      <h1>🎬 סרטון: ${esc(session.compose.headline)}</h1>
+      <a class="btn btn-sm" href="#/studio">→ חזרה לסטודיו</a>
+    </div>
+    <div class="studio">
+      <div class="card stack">
+        <h2>1. משך הסרטון</h2>
+        <div class="slider-wrap">
+          <output id="secOut" class="sec-out" for="sec"><b>${v.seconds}</b> שניות</output>
+          <input type="range" id="sec" min="4" max="40" step="1" value="${v.seconds}" aria-label="משך הסרטון בשניות">
+          <div class="row spread muted small"><span>4 שנ׳</span><span>40 שנ׳</span></div>
+        </div>
+        <p class="muted small">עד כ-10 שניות נוצר קליפ אחד. מעבר לזה הסרטון מוארך בשלבים, ולכן היצירה ארוכה ויקרה יותר.</p>
+
+        <h2>2. פורמט</h2>
+        <div class="chips">${[['9:16', 'רילס / סטורי'], ['16:9', 'יוטיוב / פייסבוק']].map(([a, l]) => `
+          <button class="chip big" data-aspect="${a}" aria-pressed="${v.aspect === a}">${a}<small>${l}</small></button>`).join('')}</div>
+
+        <h2>3. דמות בסרטון</h2>
+        <div class="chips">
+          <button class="chip big" data-char="none" aria-pressed="${v.character === 'none'}">בלי דמות<small>רק סצנה ואווירה</small></button>
+          <button class="chip big" data-char="me" aria-pressed="${v.character === 'me'}">אני<small>צילום של 3 שניות</small></button>
+        </div>
+        ${v.character === 'me' ? `
+        <div class="selfie">
+          <video id="cam" playsinline muted class="${v.frames.length ? 'hidden' : ''}"></video>
+          <div class="row">${v.frames.map((f) => `<img src="${f}" alt="פריים מהצילום" class="frame">`).join('')}</div>
+          <div class="row">
+            <button class="btn" id="rec3">🎥 ${v.frames.length ? 'צלם שוב' : 'צלם 3 שניות'}</button>
+            <label class="btn btn-ghost">או העלה סרטון קצר<input type="file" accept="video/*" capture="user" id="selfieFile" hidden></label>
+          </div>
+          <label class="row small"><input type="checkbox" id="consent" ${v.consent ? 'checked' : ''}> זה אני, או שיש לי הסכמה מפורשת של מי שמופיע בצילום</label>
+          <p class="muted small">שלושה פריימים מהצילום נשלחים ל-Gemini כדי שהדמות תיראה כמוך. הקול לא משתנה – הקריינות מושמעת מעל הסרטון.</p>
+        </div>` : ''}
+      </div>
+
+      <div class="card stack">
+        <h2>4. תסריט וקריינות</h2>
+        <button class="btn" id="mkScript">✍️ ${v.script ? 'כתוב תסריט חדש' : 'כתוב תסריט בעברית'}</button>
+        <label class="field"><span>טקסט הקריינות (אפשר לערוך)</span><textarea id="script" style="min-height:110px">${esc(v.script)}</textarea></label>
+        <details class="prompt"><summary>הטקסט המנוקד שנשלח למנוע הקול</summary><textarea id="niqqud" style="min-height:90px">${esc(v.niqqud)}</textarea>
+          <p class="muted small">אם שינית את הטקסט למעלה, עדכן גם כאן – או השאר ריק כדי להקריא את הטקסט הלא מנוקד.</p></details>
+        <div class="chips">${[['ai', 'קול AI', 'Gemini, בעברית'], ['mine', 'הקול שלי', 'מקליטים עכשיו'], ['none', 'בלי קריינות', 'רק מוזיקה']].map(([m, l, s]) => `
+          <button class="chip big" data-voice="${m}" aria-pressed="${v.voiceMode === m}">${l}<small>${s}</small></button>`).join('')}</div>
+        ${v.voiceMode === 'ai' ? `
+        <div class="row">
+          <select id="voice" style="width:auto">${VOICES.map(([id, l]) => `<option value="${id}" ${v.voice === id ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <button class="btn btn-sm" id="preview">▶ השמע דוגמה</button>
+        </div>` : ''}
+        ${v.voiceMode === 'mine' ? `
+        <div class="teleprompter" id="prompter">${esc(v.script || 'כתוב קודם תסריט – הוא יוצג כאן בזמן ההקלטה')}</div>
+        <div class="row">
+          <button class="btn" id="recVoice">🎙️ ${v.myAudio ? 'הקלט שוב' : 'התחל הקלטה'}</button>
+          <span id="recTimer" class="muted small"></span>
+          ${v.myAudio ? `<audio controls src="${v.myAudio}"></audio>` : ''}
+        </div>` : ''}
+
+        <h2>5. תוספות</h2>
+        <label class="row"><input type="checkbox" id="subs" ${v.subtitles ? 'checked' : ''}> כתוביות בעברית</label>
+        <label class="row"><input type="checkbox" id="vlogo" ${v.logo ? 'checked' : ''}> הלוגו של ${esc(brand.name)}</label>
+
+        <button class="btn btn-primary" id="makeVideo" ${v.busy ? 'disabled' : ''}>🎬 צור סרטון של ${v.seconds} שניות</button>
+        <ol class="progress-log" id="log">${v.log.map((l) => `<li class="${l.state}">${esc(l.text)}</li>`).join('')}</ol>
+        ${v.result ? `
+        <video controls playsinline src="${v.result.url}" class="result-video"></video>
+        <div class="row"><a class="btn btn-primary" download="postpilot-video.${v.result.ext}" href="${v.result.url}">⬇ הורדת הסרטון</a>
+        <button class="btn" id="copyCap">העתק טקסט לפוסט</button></div>` : ''}
+      </div>
+    </div>`;
+  bindVideo();
+}
+
+function bindVideo() {
+  const v = video;
+  const sec = document.getElementById('sec');
+  sec.oninput = () => {
+    v.seconds = +sec.value;
+    document.querySelector('#secOut b').textContent = v.seconds;
+    const btn = document.getElementById('makeVideo'); if (btn) btn.textContent = `🎬 צור סרטון של ${v.seconds} שניות`;
+  };
+  $app.querySelectorAll('[data-aspect]').forEach((b) => (b.onclick = () => { v.aspect = b.dataset.aspect; viewVideo(); }));
+  $app.querySelectorAll('[data-char]').forEach((b) => (b.onclick = () => { v.character = b.dataset.char; viewVideo(); }));
+  $app.querySelectorAll('[data-voice]').forEach((b) => (b.onclick = () => { v.voiceMode = b.dataset.voice; viewVideo(); }));
+  document.getElementById('consent')?.addEventListener('change', (e) => { v.consent = e.target.checked; });
+  document.getElementById('script').oninput = (e) => { v.script = e.target.value; };
+  document.getElementById('niqqud').oninput = (e) => { v.niqqud = e.target.value; };
+  document.getElementById('voice')?.addEventListener('change', (e) => { v.voice = e.target.value; });
+  document.getElementById('subs').onchange = (e) => { v.subtitles = e.target.checked; };
+  document.getElementById('vlogo').onchange = (e) => { v.logo = e.target.checked; };
+  document.getElementById('mkScript').onclick = async (e) => { e.target.disabled = true; try { await makeScript(); } catch (err) { toast(err.message, true); } viewVideo(); };
+  document.getElementById('preview')?.addEventListener('click', previewVoice);
+  document.getElementById('rec3')?.addEventListener('click', recordSelfie);
+  document.getElementById('selfieFile')?.addEventListener('change', async (e) => { if (e.target.files[0]) { await framesFromVideo(URL.createObjectURL(e.target.files[0])); viewVideo(); } });
+  document.getElementById('recVoice')?.addEventListener('click', recordVoice);
+  document.getElementById('makeVideo').onclick = makeVideo;
+  document.getElementById('copyCap')?.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(captionFor(session.capNet || 'instagram'));
+    toast('הטקסט הועתק');
+  });
+}
+
+async function makeScript() {
+  const r = await api('/api/video-script', {
+    brand: (({ logo, ...b }) => b)(brands.active()), brief: store.get('brief', {}),
+    headline: session.compose.headline, seconds: video.seconds, hasCharacter: video.character === 'me' && video.frames.length > 0,
+  });
+  Object.assign(video, { script: r.script, niqqud: r.scriptNiqqud, scenePrompt: r.scenePrompt, extendPrompt: r.extendPrompt });
+}
+
+async function previewVoice(e) {
+  const text = (video.niqqud || video.script || 'שָׁלוֹם, כָּךְ נִשְׁמָע הַקּוֹל הַזֶּה.').split(/[.!?]/)[0];
+  e.target.disabled = true;
+  try { const r = await api('/api/tts', { text, voice: video.voice }); new Audio(r.audio).play(); }
+  catch (err) { toast(err.message, true); }
+  e.target.disabled = false;
+}
+
+// ---- selfie: record 3 seconds with the front camera, keep 3 frames ----
+async function framesFromVideo(src) {
+  const el = document.createElement('video');
+  el.muted = true; el.playsInline = true; el.src = src;
+  await new Promise((r, j) => { el.onloadedmetadata = r; el.onerror = () => j(new Error('לא הצלחתי לקרוא את הסרטון')); });
+  const dur = isFinite(el.duration) && el.duration > 0 ? el.duration : 3;
+  const frames = [];
+  for (const t of [0.2, 0.5, 0.8]) {
+    el.currentTime = Math.min(dur - 0.05, dur * t);
+    await new Promise((r) => (el.onseeked = r));
+    const s = Math.min(1, 768 / Math.max(el.videoWidth, el.videoHeight));
+    const c = document.createElement('canvas'); c.width = el.videoWidth * s; c.height = el.videoHeight * s;
+    c.getContext('2d').drawImage(el, 0, 0, c.width, c.height);
+    frames.push(c.toDataURL('image/jpeg', 0.85));
+  }
+  video.frames = frames;
+}
+
+async function recordSelfie() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 720 }, audio: false });
+    const cam = document.getElementById('cam');
+    cam.classList.remove('hidden'); cam.srcObject = stream; await cam.play();
+    const btn = document.getElementById('rec3');
+    for (const n of [3, 2, 1]) { btn.textContent = `מתחילים בעוד ${n}…`; await sleep(700); }
+    const rec = new MediaRecorder(stream); const parts = [];
+    rec.ondataavailable = (e) => parts.push(e.data);
+    const done = new Promise((r) => (rec.onstop = r));
+    rec.start(); btn.textContent = '🔴 מצלם…'; await sleep(3000); rec.stop(); await done;
+    stream.getTracks().forEach((t) => t.stop());
+    await framesFromVideo(URL.createObjectURL(new Blob(parts, { type: rec.mimeType })));
+  } catch (err) {
+    toast(err.name === 'NotAllowedError' ? 'צריך לאשר גישה למצלמה בדפדפן' : 'לא הצלחתי לצלם – אפשר להעלות סרטון קצר במקום', true);
+  }
+  viewVideo();
+}
+
+// ---- own voice: teleprompter + recording ----
+let voiceRec = null;
+async function recordVoice(e) {
+  if (voiceRec) { voiceRec.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const rec = new MediaRecorder(stream); const parts = []; voiceRec = rec;
+    rec.ondataavailable = (ev) => parts.push(ev.data);
+    rec.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      video.myAudio = URL.createObjectURL(new Blob(parts, { type: rec.mimeType }));
+      voiceRec = null; clearInterval(timer); viewVideo();
+    };
+    rec.start();
+    e.target.textContent = '⏹ סיום הקלטה';
+    const t0 = Date.now();
+    const timer = setInterval(() => {
+      const s = (Date.now() - t0) / 1000;
+      const el = document.getElementById('recTimer');
+      if (el) el.textContent = `${s.toFixed(0)} / ${video.seconds} שניות`;
+      if (s >= video.seconds + 1) rec.stop();
+    }, 250);
+  } catch { toast('צריך לאשר גישה למיקרופון בדפדפן', true); }
+}
+
+// ---- pipeline ----
+function logStep(text, state = 'run') {
+  video.log.push({ text, state });
+  const el = document.getElementById('log');
+  if (el) el.innerHTML = video.log.map((l) => `<li class="${l.state}">${esc(l.text)}</li>`).join('');
+  return video.log.at(-1);
+}
+const setStep = (step, state, text) => {
+  step.state = state; if (text) step.text = text;
+  const el = document.getElementById('log');
+  if (el) el.innerHTML = video.log.map((l) => `<li class="${l.state}">${esc(l.text)}</li>`).join('');
+};
+
+async function waitForClip(id, step, label) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 12 * 60 * 1000) {
+    await sleep(5000);
+    const r = await api(`/api/video-status?id=${encodeURIComponent(id)}`);
+    if (r.status === 'completed') return r;
+    setStep(step, 'run', `${label} (${Math.round((Date.now() - t0) / 1000)} שנ׳)`);
+  }
+  throw new Error('יצירת הסרטון לוקחת יותר מדי זמן. נסה שוב או קצר את הסרטון.');
+}
+
+const durationOf = (url) => new Promise((r) => {
+  const el = document.createElement('video'); el.preload = 'metadata'; el.src = url;
+  el.onloadedmetadata = () => r(isFinite(el.duration) ? el.duration : 8); el.onerror = () => r(8);
+});
+
+async function makeVideo() {
+  const v = video;
+  if (v.character === 'me' && (!v.frames.length || !v.consent)) return toast('צלם את עצמך ואשר את תיבת ההסכמה, או בחר "בלי דמות"', true);
+  if (v.voiceMode === 'mine' && !v.myAudio) return toast('הקלט קודם את הקריינות, או בחר קול AI', true);
+  v.busy = true; v.log = []; v.result = null; v.clips = [];
+  viewVideo();
+  try {
+    if (!v.scenePrompt || !v.script) { const s = logStep('כותב תסריט ופרומפט לסרטון…'); await makeScript(); setStep(s, 'ok', 'התסריט מוכן'); }
+    const refs = v.character === 'me' ? v.frames.slice(0, 3) : [];
+    const prompt = refs.length ? `${v.scenePrompt}\n\nThe person in <IMAGE_REF_0> is the main character.` : v.scenePrompt;
+
+    let total = 0;
+    let s = logStep('Gemini Omni Flash יוצר את הקליפ הראשון…');
+    let start = await api('/api/video-start', { prompt, aspectRatio: v.aspect, refs });
+    let clip = await waitForClip(start.id, s, 'Gemini Omni Flash יוצר את הקליפ הראשון…');
+    clip.dur = await durationOf(clip.url); v.clips.push(clip); total += clip.dur;
+    setStep(s, 'ok', `קליפ 1 מוכן (${clip.dur.toFixed(1)} שנ׳)`);
+
+    while (total < v.seconds - 0.5 && v.clips.length < 6 && clip.fileUri) {
+      s = logStep(`מאריך את הסרטון (${total.toFixed(0)}/${v.seconds} שנ׳)…`);
+      start = await api('/api/video-start', { prompt: v.extendPrompt || 'Continue the scene in the same style, no text, no speech.', aspectRatio: v.aspect, extendUri: clip.fileUri });
+      clip = await waitForClip(start.id, s, `מאריך את הסרטון (${total.toFixed(0)}/${v.seconds} שנ׳)…`);
+      clip.dur = await durationOf(clip.url); v.clips.push(clip); total += clip.dur;
+      setStep(s, 'ok', `הארכה ${v.clips.length - 1} מוכנה (סה״כ ${total.toFixed(1)} שנ׳)`);
+    }
+
+    let narration = null;
+    if (v.voiceMode === 'ai' && v.script) {
+      s = logStep('מקליט קריינות בעברית…');
+      narration = (await api('/api/tts', { text: v.niqqud || v.script, voice: v.voice })).audio;
+      setStep(s, 'ok', 'הקריינות מוכנה');
+    } else if (v.voiceMode === 'mine') narration = v.myAudio;
+
+    s = logStep(`מרכיב את הסרטון בדפדפן (${v.seconds} שנ׳ בזמן אמת)…`);
+    v.result = await renderVideo({ narration, onProgress: (p) => setStep(s, 'run', `מרכיב את הסרטון… ${Math.round(p * 100)}%`) });
+    setStep(s, 'ok', 'הסרטון מוכן ✓');
+  } catch (err) {
+    logStep(err.message, 'bad');
+    toast(err.message, true);
+  }
+  v.busy = false;
+  if (location.hash === '#/video') viewVideo();
+}
+
+/** Plays the clips into a canvas (logo + Hebrew subtitles), mixes narration, and records the result. */
+async function renderVideo({ narration, onProgress }) {
+  const v = video;
+  const [W, H] = v.aspect === '9:16' ? [720, 1280] : [1280, 720];
+  const brand = brands.active();
+  await document.fonts.load('700 40px Heebo').catch(() => {});
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  const logo = v.logo && brand.logo ? await loadImg(brand.logo) : null;
+  const subs = v.subtitles ? subtitleChunksClient(v.script, v.seconds) : [];
+
+  const ac = new AudioContext();
+  const dest = ac.createMediaStreamDestination();
+  const els = v.clips.map((cl) => { const el = document.createElement('video'); el.src = cl.url; el.playsInline = true; el.preload = 'auto'; return el; });
+  await Promise.all(els.map((el) => new Promise((r) => { el.oncanplaythrough = r; el.onerror = r; el.load(); })));
+  for (const el of els) { const g = ac.createGain(); g.gain.value = narration ? 0.25 : 1; ac.createMediaElementSource(el).connect(g).connect(dest); }
+  if (narration) {
+    const buf = await ac.decodeAudioData(await (await fetch(narration)).arrayBuffer());
+    const src = ac.createBufferSource(); src.buffer = buf; src.connect(dest);
+    narration = src;
+  }
+
+  const stream = new MediaStream([...c.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+  const mime = ['video/mp4;codecs=avc1,mp4a', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
+  const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 5_000_000 } : {});
+  const parts = []; rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
+  const stopped = new Promise((r) => (rec.onstop = r));
+
+  let idx = 0; let cur = els[0];
+  const next = () => { idx = (idx + 1) % els.length; cur = els[idx]; cur.currentTime = 0; cur.play(); };
+  els.forEach((el) => (el.onended = next));
+
+  const drawFrame = (t) => {
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    if (cur.videoWidth) {
+      const s = Math.max(W / cur.videoWidth, H / cur.videoHeight);
+      ctx.drawImage(cur, (W - cur.videoWidth * s) / 2, (H - cur.videoHeight * s) / 2, cur.videoWidth * s, cur.videoHeight * s);
+    }
+    if (logo) {
+      const lw = W * 0.22, lh = Math.min(H * 0.12, lw * (logo.height / logo.width)), w2 = lh * (logo.width / logo.height);
+      const x = (W - w2) / 2, y = H * 0.04;
+      ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.beginPath(); ctx.roundRect(x - 12, y - 10, w2 + 24, lh + 20, 14); ctx.fill();
+      ctx.drawImage(logo, x, y, w2, lh);
+    }
+    const sub = subs.find((x) => t >= x.start && t < x.end);
+    if (sub) {
+      ctx.direction = 'rtl'; ctx.textAlign = 'center';
+      const fs = Math.round(W * (v.aspect === '9:16' ? 0.058 : 0.04));
+      ctx.font = `700 ${fs}px Heebo`;
+      const lines = wrapLines(ctx, sub.text, W * 0.86).slice(0, 2);
+      const y0 = H * (v.aspect === '9:16' ? 0.78 : 0.84);
+      lines.forEach((l, i) => {
+        const w = ctx.measureText(l).width + fs;
+        const y = y0 + i * fs * 1.35;
+        ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.beginPath(); ctx.roundRect(W / 2 - w / 2, y - fs * 1.05, w, fs * 1.4, 10); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.fillText(l, W / 2, y);
+      });
+    }
+  };
+
+  await ac.resume();
+  drawFrame(0);
+  rec.start(250);
+  const t0 = performance.now();
+  await cur.play();
+  narration?.start?.();
+  await new Promise((resolve) => {
+    const tick = () => {
+      const t = (performance.now() - t0) / 1000;
+      drawFrame(t); onProgress?.(Math.min(1, t / v.seconds));
+      if (t >= v.seconds) return resolve();
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  rec.stop(); els.forEach((el) => el.pause()); try { narration?.stop?.(); } catch {}
+  await stopped; ac.close();
+  const type = (mime || 'video/webm').split(';')[0];
+  return { url: URL.createObjectURL(new Blob(parts, { type })), ext: type.includes('mp4') ? 'mp4' : 'webm' };
+}

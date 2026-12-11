@@ -134,3 +134,51 @@ export const buildBackgroundPrompt = (backgroundPrompt = '') => {
   const tail = '\n\nBackground artwork only for a social media post. Absolutely no text, no letters, no words, no numbers, no logos, no watermarks. Keep the lower third calm and uncluttered for a headline.';
   return String(backgroundPrompt).slice(0, 2048 - tail.length) + tail;
 };
+
+// ---------- video ----------
+export const WORDS_PER_SECOND = 2.2; // comfortable Hebrew narration pace
+export const VIDEO_MIN_SECONDS = 4;
+export const VIDEO_MAX_SECONDS = 40;
+
+export const clampSeconds = (s) => Math.min(VIDEO_MAX_SECONDS, Math.max(VIDEO_MIN_SECONDS, Math.round(Number(s) || 8)));
+
+export const buildVideoScriptInstruction = ({ brand = {}, brief = {}, headline = '', seconds = 8, hasCharacter = false }) => {
+  const words = Math.max(6, Math.round(clampSeconds(seconds) * WORDS_PER_SECOND));
+  return `אתה במאי ותסריטאי של סרטוני רילס שיווקיים קצרים, וכותב בעברית טבעית בכתיב מלא.
+מותג: ${brand.name || ''} – ${brand.description || ''}. טון: ${brand.tone || ''}. סגנון: ${brand.style || ''}. צבעים: ${(brand.colors || []).join(', ')}.
+מטרת הסרטון: ${brief.goal || ''}. תיאור: ${brief.description || ''}. קריאה לפעולה: ${brief.cta || ''}. כותרת: ${headline}.
+אורך הסרטון: ${clampSeconds(seconds)} שניות.
+
+כללים:
+- script: טקסט קריינות בעברית, בערך ${words} מילים (לא יותר), משפטים קצרים, מסתיים בקריאה לפעולה. אל תמציא מחירים, תאריכים, שירותים או הבטחות שלא מופיעים כאן.
+- scriptNiqqud: אותו טקסט בדיוק, עם ניקוד מלא ומדויק, כדי שמנוע הקול יבטא נכון.
+- scenePrompt: באנגלית, תיאור ויזואלי של הסרטון לפי סדר הזמן (shot by shot), מתאים לסגנון ולצבעי המותג. בלי שום טקסט על המסך, בלי כתוביות, בלי לוגו, ובלי דיבור או דיאלוג – רק מוזיקת רקע ואווירה.${hasCharacter ? ' The main character must be the person shown in <IMAGE_REF_0>: keep their face and look recognisable and natural.' : ''}
+- extendPrompt: באנגלית, הוראה קצרה להמשך הסצנה באותו סגנון (בלי טקסט ובלי דיבור).
+
+החזר JSON בלבד: {"script": string, "scriptNiqqud": string, "scenePrompt": string, "extendPrompt": string}`;
+};
+
+export const VIDEO_SCRIPT_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    script: { type: 'STRING' }, scriptNiqqud: { type: 'STRING' },
+    scenePrompt: { type: 'STRING' }, extendPrompt: { type: 'STRING' },
+  },
+  required: ['script', 'scriptNiqqud', 'scenePrompt', 'extendPrompt'],
+};
+
+/** Splits narration into subtitle chunks timed by word count across the video length. */
+export const subtitleChunks = (script, seconds, maxWords = 6) => {
+  const words = String(script || '').split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const chunks = [];
+  for (let i = 0; i < words.length; i += maxWords) chunks.push(words.slice(i, i + maxWords).join(' '));
+  const per = seconds / words.length;
+  let t = 0;
+  return chunks.map((text) => {
+    const n = text.split(' ').length;
+    const c = { start: +t.toFixed(2), end: +(t + n * per).toFixed(2), text };
+    t += n * per;
+    return c;
+  });
+};

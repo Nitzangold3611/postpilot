@@ -1,15 +1,16 @@
 import { getStore } from '@netlify/blobs';
 
-// Serves images stored by /api/publish, so Instagram (which needs a public URL) can fetch them.
+// Serves stored images/videos (Instagram needs a public URL; videos are streamed to stay under response limits).
 export default async (req, context) => {
   const id = context.params?.id || new URL(req.url).pathname.split('/').pop();
   if (!/^[a-z0-9-]{8,64}$/i.test(id)) return new Response('Not found', { status: 404 });
   const store = getStore('postpilot-media');
-  const entry = await store.getWithMetadata(id, { type: 'arrayBuffer' });
-  if (!entry) return new Response('Not found', { status: 404 });
-  return new Response(entry.data, {
+  const meta = await store.getMetadata(id);
+  if (!meta) return new Response('Not found', { status: 404 });
+  const stream = await store.get(id, { type: 'stream' });
+  return new Response(stream, {
     headers: {
-      'content-type': entry.metadata?.mimeType || 'image/png',
+      'content-type': meta.metadata?.mimeType || 'application/octet-stream',
       'cache-control': 'public, max-age=86400',
     },
   });

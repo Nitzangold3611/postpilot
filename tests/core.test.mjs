@@ -136,3 +136,61 @@ test('background prompt forbids text and fits 2048 chars', () => {
 test('normaliseCompose falls back to imagePrompt for backgroundPrompt', () => {
   assert.equal(normaliseCompose({ imagePrompt: 'IP', captions: {}, hashtags: [] }).backgroundPrompt, 'IP');
 });
+
+import { startVideo, speak, outputsOf, findOutput } from '../netlify/functions/lib/interactions.mjs';
+import { buildVideoScriptInstruction, subtitleChunks, clampSeconds } from '../netlify/functions/lib/prompts.mjs';
+process.env.GEMINI_API_KEY ||= 'k';
+const okFetch = (responses) => {
+  const calls = [];
+  const fn = async (url, opts) => { calls.push({ url, body: opts.body ? JSON.parse(opts.body) : null }); return { ok: true, status: 200, json: async () => responses.shift() }; };
+  fn.calls = calls; return fn;
+};
+
+test('video: new clip runs in background, 9:16, uri delivery, character image before text', async () => {
+  const f = okFetch([{ id: 'i1', status: 'in_progress' }]);
+  const it = await startVideo({ prompt: 'p', refs: [{ data: 'QUJD', mimeType: 'image/jpeg' }], fetchFn: f });
+  assert.equal(it.id, 'i1');
+  const b = f.calls[0].body;
+  assert.equal(b.model, 'gemini-omni-1.1-flash');
+  assert.equal(b.background, true);
+  assert.deepEqual(b.response_format, { type: 'video', aspect_ratio: '9:16', resolution: '720p', delivery: 'uri' });
+  assert.deepEqual(b.input.map((x) => x.type), ['image', 'text']);
+  assert.equal(b.generation_config, undefined);
+});
+
+test('video: extension sends the previous video and task=extend', async () => {
+  const f = okFetch([{ id: 'i2' }]);
+  await startVideo({ prompt: 'continue', extendUri: 'https://files/abc', fetchFn: f });
+  const b = f.calls[0].body;
+  assert.deepEqual(b.input[0], { type: 'video', uri: 'https://files/abc' });
+  assert.equal(b.generation_config.video_config.task, 'extend');
+});
+
+test('tts: returns wav data url from model_output content', async () => {
+  const f = okFetch([{ steps: [{ type: 'model_output', content: [{ type: 'audio', mime_type: 'audio/wav', data: 'UklG' }] }] }]);
+  assert.equal(await speak({ text: 'שָׁלוֹם', fetchFn: f }), 'data:audio/wav;base64,UklG');
+  assert.deepEqual(f.calls[0].body.generation_config, { speech_config: [{ voice: 'Kore' }] });
+});
+
+test('outputsOf handles both step shapes', () => {
+  const it = { steps: [{ type: 'thought' }, { type: 'model_output', content: [{ type: 'text', text: 'a' }] }, { type: 'model_output', mime_type: 'video/mp4', data: 'x' }] };
+  assert.equal(outputsOf(it).length, 2);
+  assert.equal(findOutput({ steps: [{ type: 'model_output', content: [{ type: 'video', uri: 'u' }] }] }, 'video').uri, 'u');
+});
+
+test('video script: word budget, niqqud field, character tag only with selfie', () => {
+  const s = buildVideoScriptInstruction({ brand: { name: 'NGQA' }, seconds: 10, hasCharacter: true });
+  assert.match(s, /בערך 22 מילים/);
+  assert.match(s, /scriptNiqqud/);
+  assert.match(s, /<IMAGE_REF_0>/);
+  assert.doesNotMatch(buildVideoScriptInstruction({ brand: { name: 'x' }, seconds: 10 }), /IMAGE_REF/);
+  assert.equal(clampSeconds(99), 40);
+  assert.equal(clampSeconds(1), 4);
+});
+
+test('subtitles split by words and cover the whole duration', () => {
+  const c = subtitleChunks('אחת שתיים שלוש ארבע חמש שש שבע שמונה', 8, 3);
+  assert.equal(c.length, 3);
+  assert.equal(c[0].start, 0);
+  assert.equal(c.at(-1).end, 8);
+});
